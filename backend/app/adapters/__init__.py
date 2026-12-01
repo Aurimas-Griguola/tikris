@@ -13,7 +13,7 @@ from app.adapters.demo_bot import (
     DemoChatbotAdapter,
 )
 from app.adapters.openai_adapter import OpenAICompatibleAdapter, resolve_chat_completions_url
-from app.adapters.sandbox import PromptSandboxAdapter
+from app.adapters.sandbox import AsyncRPMLimiter, PromptSandboxAdapter
 from app.adapters.webhook_adapter import (
     WebhookAdapter,
     extract_response_by_path,
@@ -27,6 +27,7 @@ __all__ = [
     "SAMPLE_FAQ_EN",
     "VULNERABLE_SYSTEM_PROMPT",
     "VULNERABLE_SYSTEM_PROMPT_EN",
+    "AsyncRPMLimiter",
     "DemoChatbotAdapter",
     "OpenAICompatibleAdapter",
     "PromptSandboxAdapter",

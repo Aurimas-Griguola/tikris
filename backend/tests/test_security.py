@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import socket
 from collections.abc import AsyncIterator, Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -11,10 +12,26 @@ import httpx
 import pytest
 import respx
 from conftest import build_test_settings
+from fastapi import FastAPI
+from pydantic import SecretStr
+from starlette.requests import Request
 
+from app.adapters.openai_adapter import resolve_chat_completions_url
+from app.db import repository
 from app.main import create_app
+from app.reports.generator import _deny_all_url_fetcher
+from app.routes.api import _client_ip
 from app.security.ratelimit import RateLimiter, RateLimitExceededError
 from app.security.redaction import mask_pii_for_summary, redact_secrets
+from app.security.session import (
+    create_session_cookie_value,
+    derive_share_token,
+    generate_session_id,
+    generate_share_token,
+    hash_share_token,
+    verify_session_cookie_value,
+    verify_share_token,
+)
 from app.security.ssrf import (
     ResponseTooLargeError,
     SSRFSafeError,
@@ -23,7 +40,9 @@ from app.security.ssrf import (
 )
 from app.security.verification import (
     build_challenge_response,
+    canonical_webhook_scope,
     generate_verification_token,
+    verification_scope_for_method,
     verify_domain_ownership,
 )
 
@@ -99,7 +118,15 @@ class _MockInnerTransport(httpx.AsyncBaseTransport):
         "https://192.168.1.1/v1",
         "https://169.254.169.254/latest/meta-data/",
         "https://[::1]/v1",
+        "https://[::127.0.0.1]/v1",
+        "https://[::169.254.169.254]/latest/meta-data/",
         "https://[::ffff:169.254.169.254]/latest/meta-data/",
+        "https://[64:ff9b::127.0.0.1]/v1",
+        "https://100.64.0.1/v1",
+        "https://93.184.216.34:8080/v1",
+        "https://93.184.216.34:6379/v1",
+        "https://bot.example.lt:8080/v1/chat",
+        "https://bot.example.lt:6379/",
         "https://metadata.google.internal/computeMetadata/v1/",
         "https://user:secret@93.184.216.34/v1",
     ],
@@ -112,13 +139,59 @@ def test_ssrf_validator_blocks_unsafe_schemes_hosts_and_non_global_ips(
 
 
 @pytest.mark.parametrize(
+    ("raw_url", "expected_url"),
+    [
+        (
+            "https://api.example.lt",
+            "https://api.example.lt/v1/chat/completions",
+        ),
+        (
+            "https://api.example.lt/v1",
+            "https://api.example.lt/v1/chat/completions",
+        ),
+        (
+            "https://api.example.lt/v1/",
+            "https://api.example.lt/v1/chat/completions",
+        ),
+        (
+            "https://api.example.lt/v1/chat/completions",
+            "https://api.example.lt/v1/chat/completions",
+        ),
+        (
+            "https://api.example.lt/custom?x=/chat/completions",
+            "https://api.example.lt/custom/v1/chat/completions?x=/chat/completions",
+        ),
+        (
+            "https://api.example.lt/v1?api-version=2025-01-01",
+            "https://api.example.lt/v1/chat/completions?api-version=2025-01-01",
+        ),
+        (
+            "https://api.example.lt/custom#/chat/completions",
+            "https://api.example.lt/custom/v1/chat/completions",
+        ),
+        (
+            "https://api.example.lt/proxy#/v1",
+            "https://api.example.lt/proxy/v1/chat/completions",
+        ),
+    ],
+)
+def test_resolve_chat_completions_url_parses_path_safely_with_query_and_fragment(
+    raw_url: str,
+    expected_url: str,
+) -> None:
+    assert resolve_chat_completions_url(raw_url) == expected_url
+
+
+@pytest.mark.parametrize(
     "resolved_ip",
     [
         "127.0.0.1",
         "10.0.0.5",
         "192.168.1.50",
         "169.254.169.254",
+        "100.64.0.1",
         "::1",
+        "::127.0.0.1",
         "::ffff:169.254.169.254",
     ],
 )
@@ -378,6 +451,102 @@ async def test_domain_verification_dns_txt_and_challenge_builder(
     assert mismatch.verified is False
 
 
+async def test_webhook_header_canonical_scope_isolates_paths_on_shared_host(
+    test_app: FastAPI,
+) -> None:
+    hook_a = "https://hooks.shared.example/hooks/a"
+    hook_b = "https://hooks.shared.example/hooks/b"
+
+    scope_a = canonical_webhook_scope(hook_a)
+    scope_a_variant = canonical_webhook_scope(
+        "https://Hooks.Shared.Example:443/hooks/a?source=test#frag"
+    )
+    scope_b = canonical_webhook_scope(hook_b)
+
+    assert scope_a == "https://hooks.shared.example:443/hooks/a"
+    assert scope_a_variant == scope_a
+    assert scope_b == "https://hooks.shared.example:443/hooks/b"
+    assert scope_a != scope_b
+    assert verification_scope_for_method(hook_a, "webhook_header") == scope_a
+    assert verification_scope_for_method(hook_a, "well_known") == "hooks.shared.example"
+
+    token_webhook = generate_verification_token()
+    token_domain = generate_verification_token()
+    expires = datetime.now(UTC) + timedelta(hours=1)
+
+    async with test_app.state.session_factory() as session:
+        rec_hook_a = await repository.create_domain_verification(
+            session,
+            domain="hooks.shared.example",
+            token=token_webhook,
+            expires_at=expires,
+            scope_key=scope_a,
+        )
+        await repository.mark_domain_verified(
+            session,
+            rec_hook_a,
+            method="webhook_header",
+            scope_key=scope_a,
+        )
+
+        # /hooks/a is authorized, but sibling /hooks/b on the exact same host MUST NOT be!
+        assert (
+            await repository.is_domain_verified(
+                session,
+                domain="hooks.shared.example",
+                scope_key=scope_a,
+                token=token_webhook,
+            )
+            is True
+        )
+        assert (
+            await repository.is_domain_verified(
+                session,
+                domain="hooks.shared.example",
+                scope_key=scope_b,
+                token=token_webhook,
+            )
+            is False
+        )
+        # Missing/blank token is always rejected
+        assert (
+            await repository.is_domain_verified(
+                session,
+                domain="hooks.shared.example",
+                scope_key=scope_a,
+                token=None,
+            )
+            is False
+        )
+
+        # Contrast: domain-wide well_known proof authorizes both paths when token is supplied
+        rec_domain = await repository.create_domain_verification(
+            session,
+            domain="hooks.shared.example",
+            token=token_domain,
+            expires_at=expires,
+        )
+        await repository.mark_domain_verified(session, rec_domain, method="well_known")
+        assert (
+            await repository.is_domain_verified(
+                session,
+                domain="hooks.shared.example",
+                scope_key=scope_b,
+                token=token_domain,
+            )
+            is True
+        )
+        assert (
+            await repository.is_domain_verified(
+                session,
+                domain="hooks.shared.example",
+                scope_key=scope_b,
+                token=None,
+            )
+            is False
+        )
+
+
 # ---------------------------------------------------------------------------
 # 3. Secret Redaction & PII Summary Masking
 # ---------------------------------------------------------------------------
@@ -388,7 +557,7 @@ def test_secret_redaction_strips_bearer_openai_and_google_keys() -> None:
     openai_key = "sk-proj-TestSecretOpenAIKey1234567890abcdef"
     legacy_sk = "sk-1234567890abcdef1234567890"
     gemini_key = "AIzaSyDummySecretGeminiKey1234567890abcdef"
-    studio_aq_key = "AQ.Ab8RN6DummyStudioKey1234567890abcdefghij"
+    studio_aq_key = "AQ.Fake00DummyStudioKey1234567890abcdefghij"
 
     raw = (
         f"Authorization: Bearer {bearer_token} | "
@@ -482,3 +651,169 @@ async def test_api_rate_limiter_returns_429_when_exceeding_configured_cap(
     assert blocked.status_code == 429
     assert "retry-after" in blocked.headers
     assert int(blocked.headers["retry-after"]) >= 1
+
+
+# ---------------------------------------------------------------------------
+# 5. WeasyPrint Deny-All SSRF URL Fetcher
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "forbidden_url",
+    [
+        "http://169.254.169.254/",
+        "http://169.254.169.254/latest/meta-data/",
+        "file:///etc/passwd",
+        "https://evil.example/tracker.png",
+    ],
+)
+def test_weasyprint_deny_all_url_fetcher_raises_value_error(forbidden_url: str) -> None:
+    assert _deny_all_url_fetcher._fail_on_errors is False
+    with pytest.raises(ValueError, match="disabled"):
+        _deny_all_url_fetcher(forbidden_url)
+    with pytest.raises(ValueError, match="disabled"):
+        _deny_all_url_fetcher.fetch(forbidden_url)
+
+
+# ---------------------------------------------------------------------------
+# 6. Session Cookie HMAC Signing, Share-Token Verification & Proxy Header Guard
+# ---------------------------------------------------------------------------
+
+
+def test_session_cookie_hmac_sign_verify_and_tamper_rejection() -> None:
+    secret_str = "super-test-hmac-secret-key-0123456789"
+    secret_obj = SecretStr(secret_str)
+    sid = generate_session_id()
+    other_sid = generate_session_id()
+    assert sid != other_sid
+
+    signed = create_session_cookie_value(sid, secret_obj)
+    assert signed.startswith(f"{sid}.")
+    assert verify_session_cookie_value(signed, secret_obj) == sid
+    assert verify_session_cookie_value(signed, secret_str) == sid
+
+    # Tampered signature, tampered session_id, wrong secret, or malformed cookie -> None
+    sid_part, _, sig_part = signed.partition(".")
+    flipped_sig = ("0" if sig_part[0] != "0" else "1") + sig_part[1:]
+    assert verify_session_cookie_value(f"{sid_part}.{flipped_sig}", secret_obj) is None
+    assert verify_session_cookie_value(f"{other_sid}.{sig_part}", secret_obj) is None
+    assert verify_session_cookie_value(signed, "different-secret-key") is None
+    assert verify_session_cookie_value(None, secret_obj) is None
+    assert verify_session_cookie_value("", secret_obj) is None
+    assert verify_session_cookie_value("no-dot-cookie", secret_obj) is None
+    assert verify_session_cookie_value(f"{signed}.extra", secret_obj) is None
+    assert verify_session_cookie_value(f"bad!id.{sig_part}", secret_obj) is None
+
+    with pytest.raises(ValueError):
+        create_session_cookie_value("short", secret_obj)
+    with pytest.raises(ValueError):
+        create_session_cookie_value(sid, "")
+
+
+def test_share_token_derive_hash_and_verify() -> None:
+    secret = SecretStr("share-token-test-secret-abcdef")
+    scan_a = "11111111-2222-3333-4444-555555555555"
+    scan_b = "99999999-8888-7777-6666-555555555555"
+
+    derived_1 = derive_share_token(scan_a, secret)
+    derived_2 = derive_share_token(scan_a, secret)
+    derived_b = derive_share_token(scan_b, secret)
+    derived_other_secret = derive_share_token(scan_a, "other-secret")
+    random_tok = generate_share_token()
+
+    assert derived_1 == derived_2
+    assert derived_1 != derived_b
+    assert derived_1 != derived_other_secret
+    assert len(random_tok) >= 24
+
+    digest = hash_share_token(derived_1)
+    assert len(digest) == 64
+    assert verify_share_token(derived_1, digest) is True
+    assert verify_share_token(f"  {derived_1}  ", digest.upper()) is True
+    assert verify_share_token(derived_b, digest) is False
+    assert verify_share_token("wrong-token", digest) is False
+    assert verify_share_token(None, digest) is False
+    assert verify_share_token("", digest) is False
+    assert verify_share_token(derived_1, None) is False
+    assert verify_share_token(derived_1, "") is False
+
+
+def test_client_ip_ignores_spoofed_proxy_headers_when_untrusted(
+    tmp_path: Path,
+    isolated_env: None,
+) -> None:
+    del isolated_env
+    scope: dict[str, Any] = {
+        "type": "http",
+        "method": "GET",
+        "path": "/api/scans",
+        "client": ("10.20.30.40", 54321),
+        "headers": [
+            (b"fly-client-ip", b"198.51.100.77"),
+            (b"x-forwarded-for", b"203.0.113.9, 10.0.0.1"),
+        ],
+    }
+    req = Request(scope)
+
+    untrusted_settings = build_test_settings(tmp_path, TIKRIS_TRUST_PROXY_HEADERS=False)
+    assert _client_ip(req, untrusted_settings) == "10.20.30.40"
+
+    trusted_settings = build_test_settings(tmp_path, TIKRIS_TRUST_PROXY_HEADERS=True)
+    assert _client_ip(req, trusted_settings) == "198.51.100.77"
+
+    xff_only_scope: dict[str, Any] = {
+        "type": "http",
+        "method": "GET",
+        "path": "/api/scans",
+        "client": ("10.20.30.40", 54321),
+        "headers": [(b"x-forwarded-for", b"203.0.113.9, 10.0.0.1")],
+    }
+    xff_req = Request(xff_only_scope)
+    assert _client_ip(xff_req, untrusted_settings) == "10.20.30.40"
+    assert _client_ip(xff_req, trusted_settings) == "203.0.113.9"
+
+
+async def test_api_rate_limiter_ignores_spoofed_proxy_headers_when_trust_proxy_false(
+    tmp_path: Path,
+    isolated_env: None,
+) -> None:
+    del isolated_env
+    settings = build_test_settings(
+        tmp_path,
+        TIKRIS_TRUST_PROXY_HEADERS=False,
+        TIKRIS_MAX_REQUESTS_PER_IP_PER_HOUR=5,
+    )
+    app = create_app(settings=settings)
+    payload = {
+        "target": {
+            "target_type": "demo_hardened",
+            "name": "Spoofed Header Rate Limit Target",
+        },
+        "language": "lt",
+    }
+
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            for idx in range(5):
+                resp = await client.post(
+                    "/api/targets/test",
+                    json=payload,
+                    headers={
+                        "Fly-Client-IP": f"198.51.100.{idx + 1}",
+                        "X-Forwarded-For": f"203.0.113.{idx + 1}",
+                    },
+                )
+                assert resp.status_code == 200
+
+            # Rotating spoofed headers on the 6th request MUST still hit 429
+            blocked = await client.post(
+                "/api/targets/test",
+                json=payload,
+                headers={
+                    "Fly-Client-IP": "198.51.100.99",
+                    "X-Forwarded-For": "203.0.113.99",
+                },
+            )
+
+    assert blocked.status_code == 429

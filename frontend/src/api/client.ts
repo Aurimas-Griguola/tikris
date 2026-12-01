@@ -1,8 +1,13 @@
 import type {
+  AgencyLeadRequest,
+  AgencyLeadResponse,
   CatalogProbeMeta,
   DemoPromptsResponse,
   HealthResponse,
   Language,
+  ManualPromptItem,
+  ManualScanCreateRequest,
+  ReportMode,
   ScanCreateRequest,
   ScanDetailResponse,
   ScanSSEEvent,
@@ -25,6 +30,12 @@ export class ApiError extends Error {
     this.status = status;
     this.detail = detail;
   }
+}
+
+export interface ReportUrlOptions {
+  shareToken?: string | null;
+  mode?: ReportMode;
+  preparedBy?: string | null;
 }
 
 async function parseErrorDetail(response: Response): Promise<string> {
@@ -60,6 +71,7 @@ async function parseErrorDetail(response: Response): Promise<string> {
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
       ...(init?.headers ?? {}),
@@ -74,6 +86,46 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+function buildReportUrl(
+  scanId: string,
+  format: "report.html" | "report.pdf",
+  options?: ReportUrlOptions,
+): string {
+  const params = new URLSearchParams();
+  if (options?.shareToken && options.shareToken.trim()) {
+    params.set("share", options.shareToken.trim());
+  }
+  if (options?.mode) {
+    params.set("mode", options.mode);
+  }
+  if (options?.preparedBy && options.preparedBy.trim()) {
+    params.set("prepared_by", options.preparedBy.trim());
+  }
+  const qs = params.toString();
+  const base = `/api/scans/${encodeURIComponent(scanId)}/${format}`;
+  return qs ? `${base}?${qs}` : base;
+}
+
+export function fetchManualPrompts(language: Language = "lt"): Promise<ManualPromptItem[]> {
+  return requestJson<ManualPromptItem[]>(
+    `/api/manual/prompts?language=${encodeURIComponent(language)}`,
+  );
+}
+
+export function createManualScan(payload: ManualScanCreateRequest): Promise<ScanDetailResponse> {
+  return requestJson<ScanDetailResponse>("/api/scans/manual", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function submitAgencyLead(payload: AgencyLeadRequest): Promise<AgencyLeadResponse> {
+  return requestJson<AgencyLeadResponse>("/api/leads", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 export const api = {
   getHealth: (): Promise<HealthResponse> => requestJson<HealthResponse>("/healthz"),
 
@@ -83,6 +135,8 @@ export const api = {
     requestJson<DemoPromptsResponse>(
       `/api/demo/prompts?language=${encodeURIComponent(language)}`,
     ),
+
+  fetchManualPrompts,
 
   requestVerificationChallenge: (
     payload: VerificationChallengeRequest,
@@ -110,16 +164,25 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  createManualScan,
+
+  submitAgencyLead,
+
   listScans: (): Promise<ScanSummaryResponse[]> => requestJson<ScanSummaryResponse[]>("/api/scans"),
 
-  getScan: (scanId: string): Promise<ScanDetailResponse> =>
-    requestJson<ScanDetailResponse>(`/api/scans/${encodeURIComponent(scanId)}`),
+  getScan: (scanId: string, shareToken?: string | null): Promise<ScanDetailResponse> => {
+    const qs =
+      shareToken && shareToken.trim()
+        ? `?share=${encodeURIComponent(shareToken.trim())}`
+        : "";
+    return requestJson<ScanDetailResponse>(`/api/scans/${encodeURIComponent(scanId)}${qs}`);
+  },
 
-  getReportHtmlUrl: (scanId: string): string =>
-    `/api/scans/${encodeURIComponent(scanId)}/report.html`,
+  getReportHtmlUrl: (scanId: string, options?: ReportUrlOptions): string =>
+    buildReportUrl(scanId, "report.html", options),
 
-  getReportPdfUrl: (scanId: string): string =>
-    `/api/scans/${encodeURIComponent(scanId)}/report.pdf`,
+  getReportPdfUrl: (scanId: string, options?: ReportUrlOptions): string =>
+    buildReportUrl(scanId, "report.pdf", options),
 };
 
 export interface ScanStreamHandlers {
@@ -128,13 +191,21 @@ export interface ScanStreamHandlers {
 }
 
 /**
- * Opens an EventSource to `/api/scans/{scan_id}/events`.
+ * Opens a credentialed EventSource to `/api/scans/{scan_id}/events`.
  * Subscribes to both named SSE events (`scan_started`, `probe_completed`,
  * `scan_completed`, `scan_failed`) and fallback default `message` events.
  */
-export function subscribeToScanEvents(scanId: string, handlers: ScanStreamHandlers): () => void {
-  const url = `/api/scans/${encodeURIComponent(scanId)}/events`;
-  const source = new EventSource(url);
+export function subscribeToScanEvents(
+  scanId: string,
+  handlers: ScanStreamHandlers,
+  shareToken?: string | null,
+): () => void {
+  const qs =
+    shareToken && shareToken.trim()
+      ? `?share=${encodeURIComponent(shareToken.trim())}`
+      : "";
+  const url = `/api/scans/${encodeURIComponent(scanId)}/events${qs}`;
+  const source = new EventSource(url, { withCredentials: true });
   let closed = false;
 
   const handleMessage = (raw: MessageEvent<string>) => {

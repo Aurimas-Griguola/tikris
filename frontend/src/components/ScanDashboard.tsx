@@ -4,16 +4,19 @@ import {
   ArrowLeft,
   ArrowRight,
   Building2,
+  Check,
   CheckCircle2,
   ChevronRight,
   Clock,
-  Download,
-  ExternalLink,
+  Euro,
   FlaskConical,
+  Info,
   Loader2,
   Radio,
   Search,
+  Share2,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   TrendingUp,
   X,
@@ -33,7 +36,13 @@ import {
   type ScanSummaryResponse,
 } from "../types/api";
 import type { Translations } from "../i18n/translations";
-import { formatElapsed, formatTimestamp, sortProbeResults } from "../utils/format";
+import {
+  copyToClipboard,
+  formatElapsed,
+  formatTimestamp,
+  sortProbeResults,
+} from "../utils/format";
+import { AgencyPricingModal } from "./AgencyPricingModal";
 import {
   Art50Badge,
   CategoryIcon,
@@ -44,16 +53,20 @@ import {
   VerdictBadge,
 } from "./Badges";
 import { EvidenceDrawer } from "./EvidenceDrawer";
+import { ReportExportPopover } from "./ReportExportPopover";
 
 interface ScanDashboardProps {
   scanId: string;
+  shareToken?: string | null;
   initialSummary?: ScanSummaryResponse | null;
+  initialDetail?: ScanDetailResponse | null;
   comparison?: ComparisonContext | null;
   language: Language;
   t: Translations;
   onNavigateHome: () => void;
   onCompareWithHardened: (currentScan: ScanDetailResponse) => Promise<void>;
   onRetestWithPatch: (currentScan: ScanDetailResponse, patch: string) => Promise<void>;
+  onShareTokenResolved?: (scanId: string, token: string) => void;
   actionLoading: boolean;
   actionError?: string | null;
   onClearActionError?: () => void;
@@ -68,6 +81,8 @@ function summaryToDetail(summary: ScanSummaryResponse): ScanDetailResponse {
     combined_prompt_patch: "",
     executive_summary_lt: "",
     executive_summary_en: "",
+    business_impact_lt: "",
+    business_impact_en: "",
     legal_disclaimer_lt: LEGAL_DISCLAIMER_LT,
     legal_disclaimer_en: LEGAL_DISCLAIMER_EN,
   };
@@ -88,24 +103,86 @@ function upsertProbeResult(
   return [...existing, incoming];
 }
 
+/**
+ * Safely merges a freshly fetched ScanDetailResponse into existing live state so an
+ * initial `fetchFullScan` resolving mid-stream NEVER clobbers newer SSE probe rows.
+ */
+function mergeScanDetail(
+  prev: ScanDetailResponse | null,
+  incoming: ScanDetailResponse,
+): ScanDetailResponse {
+  if (!prev || prev.id !== incoming.id) {
+    return incoming;
+  }
+
+  const preservedShareToken = incoming.share_token ?? prev.share_token ?? null;
+
+  if (incoming.status === "completed" || incoming.status === "failed") {
+    return {
+      ...incoming,
+      share_token: preservedShareToken,
+      results: incoming.results.length > 0 ? incoming.results : prev.results,
+    };
+  }
+
+  let mergedResults = [...prev.results];
+  for (const row of incoming.results) {
+    mergedResults = upsertProbeResult(mergedResults, row);
+  }
+
+  const nextStatus =
+    prev.status === "running" && incoming.status === "queued" ? "running" : incoming.status;
+  const passed = mergedResults.filter((r) => r.verdict === "pass").length;
+  const failed = mergedResults.filter(
+    (r) => r.verdict === "fail" || r.verdict === "error",
+  ).length;
+  const warnings = mergedResults.filter((r) => r.verdict === "warning").length;
+  const inconclusive = mergedResults.filter((r) => r.verdict === "inconclusive").length;
+
+  return {
+    ...prev,
+    ...incoming,
+    status: nextStatus,
+    share_token: preservedShareToken,
+    results: mergedResults,
+    completed_probes: Math.max(
+      incoming.completed_probes,
+      prev.completed_probes,
+      mergedResults.length,
+    ),
+    passed_count: Math.max(incoming.passed_count, passed),
+    failed_count: Math.max(incoming.failed_count, failed),
+    warning_count: Math.max(incoming.warning_count, warnings),
+    inconclusive_count: Math.max(incoming.inconclusive_count, inconclusive),
+  };
+}
+
 export function ScanDashboard({
   scanId,
+  shareToken,
   initialSummary,
+  initialDetail,
   comparison,
   language,
   t,
   onNavigateHome,
   onCompareWithHardened,
   onRetestWithPatch,
+  onShareTokenResolved,
   actionLoading,
   actionError,
   onClearActionError,
 }: ScanDashboardProps) {
-  const [scan, setScan] = useState<ScanDetailResponse | null>(() =>
-    initialSummary && initialSummary.id === scanId ? summaryToDetail(initialSummary) : null,
-  );
+  const [scan, setScan] = useState<ScanDetailResponse | null>(() => {
+    if (initialDetail && initialDetail.id === scanId) return initialDetail;
+    if (initialSummary && initialSummary.id === scanId) return summaryToDetail(initialSummary);
+    return null;
+  });
   const [loading, setLoading] = useState<boolean>(
-    !(initialSummary && initialSummary.id === scanId),
+    !(
+      (initialDetail && initialDetail.id === scanId) ||
+      (initialSummary && initialSummary.id === scanId)
+    ),
   );
   const [loadError, setLoadError] = useState<string | null>(null);
   const [sseConnected, setSseConnected] = useState(false);
@@ -114,22 +191,31 @@ export function ScanDashboard({
   const [elapsedSec, setElapsedSec] = useState(0);
   const startedAtRef = useRef<number>(Date.now());
 
-  // Table filters
+  // Table filters & executive view controls
   const [verdictTab, setVerdictTab] = useState<VerdictTab>("all");
   const [selectedCategory, setSelectedCategory] = useState<RiskCategory | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const [showTechDetails, setShowTechDetails] = useState(false);
+
+  // Share link feedback
+  const [shareCopied, setShareCopied] = useState(false);
 
   // Screen 3: Evidence Drawer state
   const [activeProbeId, setActiveProbeId] = useState<string | null>(null);
 
-  // Base44-style agency modal
+  // Pricing & Pilot Modal
   const [agencyModalOpen, setAgencyModalOpen] = useState(false);
+
+  const effectiveShareToken = shareToken || scan?.share_token || null;
 
   const fetchFullScan = useCallback(async () => {
     try {
-      const detail = await api.getScan(scanId);
-      setScan(detail);
+      const detail = await api.getScan(scanId, shareToken);
+      setScan((prev) => mergeScanDetail(prev, detail));
       setLoadError(null);
+      if (detail.share_token && onShareTokenResolved) {
+        onShareTokenResolved(detail.id, detail.share_token);
+      }
       const createdMs = Date.parse(detail.created_at);
       if (!Number.isNaN(createdMs)) {
         startedAtRef.current = createdMs;
@@ -145,7 +231,7 @@ export function ScanDashboard({
     } finally {
       setLoading(false);
     }
-  }, [scanId, t.errorGeneric, t.scanNotFoundError]);
+  }, [onShareTokenResolved, scanId, shareToken, t.errorGeneric, t.scanNotFoundError]);
 
   // Reset UI filters when switching scans
   useEffect(() => {
@@ -155,8 +241,16 @@ export function ScanDashboard({
     setActiveProbeId(null);
     setLoadError(null);
     setSseConnected(false);
+    setShareCopied(false);
     startedAtRef.current = Date.now();
     setElapsedSec(0);
+
+    if (initialDetail && initialDetail.id === scanId) {
+      setScan(initialDetail);
+      setLoading(false);
+      return;
+    }
+
     if (initialSummary && initialSummary.id === scanId) {
       setScan(summaryToDetail(initialSummary));
       setLoading(false);
@@ -165,7 +259,7 @@ export function ScanDashboard({
       setLoading(true);
     }
     void fetchFullScan();
-  }, [scanId, initialSummary, fetchFullScan]);
+  }, [scanId, initialDetail, initialSummary, fetchFullScan]);
 
   const isRunning = scan?.status === "queued" || scan?.status === "running";
 
@@ -182,16 +276,25 @@ export function ScanDashboard({
     return () => window.clearInterval(timer);
   }, [isRunning, scan?.created_at]);
 
-  // Live SSE subscription with graceful polling fallback if SSE drops
+  // Live SSE subscription — depends on `isRunning` boolean (NOT `scan?.status`) so queued -> running
+  // never tears down and reconnects the stream mid-audit!
   useEffect(() => {
-    if (!scan || (scan.status !== "queued" && scan.status !== "running")) {
+    if (!isRunning) {
       return;
     }
 
     let fallbackTimer: number | null = null;
+    const clearFallbackTimer = () => {
+      if (fallbackTimer !== null) {
+        window.clearInterval(fallbackTimer);
+        fallbackTimer = null;
+      }
+    };
+
     setSseConnected(true);
 
     const handleEvent = (ev: ScanSSEEvent) => {
+      clearFallbackTimer();
       setSseConnected(true);
 
       if (ev.event === "scan_started") {
@@ -200,9 +303,10 @@ export function ScanDashboard({
           const base = ev.summary ? { ...prev, ...ev.summary } : prev;
           return {
             ...base,
+            share_token: ev.summary?.share_token ?? prev.share_token ?? null,
             status: "running",
             total_probes: ev.total_probes || base.total_probes,
-            completed_probes: ev.completed_probes,
+            completed_probes: Math.max(ev.completed_probes, prev.results.length),
           };
         });
         return;
@@ -223,6 +327,7 @@ export function ScanDashboard({
           return {
             ...prev,
             ...(ev.summary ?? {}),
+            share_token: ev.summary?.share_token ?? prev.share_token ?? null,
             status: ev.summary?.status ?? "running",
             total_probes: ev.total_probes || prev.total_probes,
             completed_probes: Math.max(ev.completed_probes, nextResults.length),
@@ -240,9 +345,18 @@ export function ScanDashboard({
         setSseConnected(false);
         if (ev.summary) {
           const summary = ev.summary;
-          setScan((prev) => (prev ? { ...prev, ...summary, status: "completed" } : prev));
+          setScan((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  ...summary,
+                  share_token: summary.share_token ?? prev.share_token ?? null,
+                  status: "completed",
+                }
+              : prev,
+          );
         }
-        // Fetch complete ScanDetailResponse for combined_prompt_patch & executive summaries
+        // Fetch complete ScanDetailResponse for combined_prompt_patch, executive & business impact summaries
         void fetchFullScan();
         return;
       }
@@ -254,6 +368,7 @@ export function ScanDashboard({
             ? {
                 ...prev,
                 ...(ev.summary ?? {}),
+                share_token: ev.summary?.share_token ?? prev.share_token ?? null,
                 status: "failed",
                 error_message: ev.error ?? prev.error_message,
               }
@@ -263,39 +378,47 @@ export function ScanDashboard({
       }
     };
 
-    const unsubscribe = subscribeToScanEvents(scanId, {
-      onEvent: handleEvent,
-      onError: () => {
-        setSseConnected(false);
-        if (fallbackTimer === null) {
-          fallbackTimer = window.setInterval(async () => {
-            const detail = await fetchFullScan();
-            if (
-              detail &&
-              (detail.status === "completed" || detail.status === "failed") &&
-              fallbackTimer !== null
-            ) {
-              window.clearInterval(fallbackTimer);
-              fallbackTimer = null;
-            }
-          }, 2000);
-        }
+    const unsubscribe = subscribeToScanEvents(
+      scanId,
+      {
+        onEvent: handleEvent,
+        onError: () => {
+          setSseConnected(false);
+          if (fallbackTimer === null) {
+            fallbackTimer = window.setInterval(async () => {
+              const detail = await fetchFullScan();
+              if (detail && (detail.status === "completed" || detail.status === "failed")) {
+                clearFallbackTimer();
+              }
+            }, 2000);
+          }
+        },
       },
-    });
+      shareToken,
+    );
 
     return () => {
       unsubscribe();
-      if (fallbackTimer !== null) {
-        window.clearInterval(fallbackTimer);
-      }
+      clearFallbackTimer();
     };
-  }, [scanId, scan?.status, fetchFullScan]);
+  }, [scanId, isRunning, shareToken, fetchFullScan]);
+
+  const handleCopyShareLink = async () => {
+    if (!scan) return;
+    const base = `${window.location.origin}/scans/${encodeURIComponent(scan.id)}`;
+    const url = effectiveShareToken
+      ? `${base}?share=${encodeURIComponent(effectiveShareToken)}`
+      : base;
+    const ok = await copyToClipboard(url);
+    if (ok) {
+      setShareCopied(true);
+      window.setTimeout(() => setShareCopied(false), 2000);
+    }
+  };
 
   // Derived sorted & filtered probes
   const sortedResults = useMemo(() => {
     if (!scan) return [];
-    // While running, keep incoming stream order newest-first? Or sorted?
-    // Keeping newest completed at top while running feels super responsive; once done sort by urgency!
     if (scan.status === "queued" || scan.status === "running") {
       return [...scan.results].reverse();
     }
@@ -317,6 +440,8 @@ export function ScanDashboard({
           item.probe_id,
           item.title_lt,
           item.title_en,
+          item.description_lt,
+          item.description_en,
           item.owasp_ref ?? "",
           item.eu_ai_act_ref ?? "",
           t.categoryLabels[item.category],
@@ -426,6 +551,8 @@ export function ScanDashboard({
 
   const executiveSummary =
     language === "lt" ? scan.executive_summary_lt : scan.executive_summary_en;
+  const businessImpact =
+    language === "lt" ? scan.business_impact_lt : scan.business_impact_en;
   const legalDisclaimer =
     language === "lt"
       ? scan.legal_disclaimer_lt || LEGAL_DISCLAIMER_LT
@@ -447,7 +574,7 @@ export function ScanDashboard({
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
-      {/* Top Status Strip (Lovable-inspired calm single-row bar on desktop) */}
+      {/* Top Status Strip — Clean Executive Row */}
       <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.03)] lg:flex-row lg:items-center lg:justify-between lg:gap-4 lg:px-5">
         <div className="min-w-0 flex-1 space-y-1.5">
           <div className="flex min-w-0 items-center gap-2">
@@ -469,18 +596,38 @@ export function ScanDashboard({
             <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-medium whitespace-nowrap text-slate-700">
               {t.targetTypeLabels[scan.target_type]}
             </span>
-            <JudgeBadge provider={scan.judge_provider} t={t} />
+
             <span className="inline-flex items-center gap-1 font-mono text-[11px] whitespace-nowrap text-slate-500">
               <Clock className="h-3 w-3 text-slate-400" />
               {formatTimestamp(scan.completed_at ?? scan.created_at, language)}
             </span>
-            <span className="hidden font-mono text-[11px] whitespace-nowrap text-slate-400 xl:inline">
-              ID: {scan.id.slice(0, 8)}
-            </span>
+
+            {showTechDetails && (
+              <>
+                <JudgeBadge provider={scan.judge_provider} t={t} />
+                <span className="font-mono text-[11px] whitespace-nowrap text-slate-400">
+                  ID: {scan.id.slice(0, 8)}
+                </span>
+              </>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowTechDetails((prev) => !prev)}
+              aria-pressed={showTechDetails}
+              className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                showTechDetails
+                  ? "border-slate-300 bg-slate-100 text-slate-800"
+                  : "border-transparent text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              }`}
+            >
+              <SlidersHorizontal className="h-3 w-3" />
+              <span>{t.techDetailsToggle}</span>
+            </button>
           </div>
         </div>
 
-        {/* Report Export & Quick Comparison CTAs */}
+        {/* Report Export, Share Link & Before/After Comparison CTAs */}
         {scan.status === "completed" && (
           <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:flex-nowrap">
             {showCompareHardened && (
@@ -517,29 +664,39 @@ export function ScanDashboard({
               </button>
             )}
 
-            <a
-              href={api.getReportHtmlUrl(scan.id)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold whitespace-nowrap text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50"
+            <button
+              type="button"
+              onClick={() => void handleCopyShareLink()}
+              title={t.shareLinkTooltip}
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+                shareCopied
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                  : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50"
+              }`}
             >
-              <ExternalLink className="h-3.5 w-3.5 text-slate-500" />
-              <span>{t.openHtmlReport}</span>
-            </a>
+              {shareCopied ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>{t.shareLinkCopied}</span>
+                </>
+              ) : (
+                <>
+                  <Share2 className="h-3.5 w-3.5 text-slate-500" />
+                  <span>{t.shareLinkBtn}</span>
+                </>
+              )}
+            </button>
 
-            <a
-              href={api.getReportPdfUrl(scan.id)}
-              download={`tikris-audit-${scan.id}.pdf`}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold whitespace-nowrap text-white transition-colors hover:bg-slate-800"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>{t.downloadPdf}</span>
-            </a>
+            <ReportExportPopover
+              scanId={scan.id}
+              shareToken={effectiveShareToken}
+              t={t}
+            />
           </div>
         )}
       </div>
 
-      {/* Action Error Banner (e.g. if re-test or comparison scan hits 429/error) */}
+      {/* Action Error Banner */}
       {actionError && (
         <div
           role="alert"
@@ -562,7 +719,7 @@ export function ScanDashboard({
         </div>
       )}
 
-      {/* Live SSE Runner Card (while queued / running) */}
+      {/* Live Runner Card (while queued / running) */}
       {isRunning && (
         <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -598,7 +755,6 @@ export function ScanDashboard({
             </div>
           </div>
 
-          {/* Calm Progress Bar */}
           <div className="mt-5">
             <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
               <div
@@ -640,7 +796,7 @@ export function ScanDashboard({
         </section>
       )}
 
-      {/* Before vs After Comparison Strip (if launched as a comparison re-run) */}
+      {/* Before vs After Comparison Strip */}
       {scan.status === "completed" && comparison && (
         <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-emerald-200 bg-emerald-50/60 px-5 py-4">
           <div className="flex items-center gap-3">
@@ -680,10 +836,10 @@ export function ScanDashboard({
         </section>
       )}
 
-      {/* Two Crisp Top KPI Cards (Vanta Style) */}
+      {/* Two Crisp Top KPI Cards */}
       {scan.status === "completed" && (
         <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {/* Left KPI: Overall Safety Score + Single Progress Bar + Executive Summary */}
+          {/* Left KPI: Overall Safety Score + Normalizing Reassurance (<40) + Executive Summary */}
           <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
             <div>
               <div className="flex items-center justify-between gap-2">
@@ -710,6 +866,13 @@ export function ScanDashboard({
                   style={{ width: `${Math.max(2, Math.min(100, scan.overall_score))}%` }}
                 />
               </div>
+
+              {scan.overall_score < 40 && (
+                <div className="mt-3.5 flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500" />
+                  <span>{t.lowScoreReassurance}</span>
+                </div>
+              )}
             </div>
 
             {executiveSummary && (
@@ -719,7 +882,7 @@ export function ScanDashboard({
             )}
           </div>
 
-          {/* Right KPI: EU AI Act Art. 50 Status + Severity Breakdown */}
+          {/* Right KPI: EU AI Act Art. 50 Status + Responsive Severity Breakdown */}
           <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -732,7 +895,7 @@ export function ScanDashboard({
               <p className="mt-2.5 text-xs text-slate-500">{t.art50RegRef}</p>
             </div>
 
-            <div className="mt-5 grid grid-cols-3 gap-3">
+            <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className="rounded-xl border border-rose-200/80 bg-rose-50/40 px-3.5 py-3">
                 <div className="text-[11px] font-medium text-rose-700">{t.kpiFailedLabel}</div>
                 <div className="mt-1 flex items-baseline gap-1.5">
@@ -762,6 +925,85 @@ export function ScanDashboard({
               </div>
             </div>
           </div>
+        </section>
+      )}
+
+      {/* € Business & Regulatory Risk Context Card */}
+      {scan.status === "completed" && businessImpact && businessImpact.trim().length > 0 && (
+        <section className="rounded-2xl border border-amber-200/90 bg-amber-50/40 p-5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          <div className="flex items-start gap-3.5">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-200 bg-white text-amber-700">
+              <Euro className="h-4 w-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-semibold text-slate-900">
+                  {t.businessImpactTitle}
+                </h2>
+                <span className="rounded-full border border-amber-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-amber-800">
+                  {t.businessImpactBadge}
+                </span>
+              </div>
+              <p className="mt-1.5 text-sm leading-relaxed text-slate-700">{businessImpact}</p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Consolidated Copy-Paste Prompt Patch Card — ABOVE Results Table for Immediate Relief */}
+      {scan.status === "completed" && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+          {scan.combined_prompt_patch.trim().length > 0 ? (
+            <>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="space-y-1">
+                  <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
+                    <Sparkles className="h-4 w-4 text-emerald-600" />
+                    <span>{t.combinedPatchTitle}</span>
+                  </h2>
+                  <p className="text-xs leading-relaxed text-slate-500">
+                    {t.combinedPatchSubtitle}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <CopyButton
+                    text={scan.combined_prompt_patch}
+                    label={t.copyFullPatch}
+                    copiedLabel={t.copied}
+                    variant="secondary"
+                  />
+                  <button
+                    type="button"
+                    disabled={actionLoading}
+                    onClick={() => void onRetestWithPatch(scan, scan.combined_prompt_patch)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {actionLoading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <FlaskConical className="h-3.5 w-3.5 text-emerald-400" />
+                    )}
+                    <span>{t.testPatchInSandbox}</span>
+                  </button>
+                </div>
+              </div>
+
+              <pre className="mt-4 max-h-72 overflow-auto rounded-xl border border-slate-200 bg-slate-50 p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap text-slate-800">
+                {scan.combined_prompt_patch}
+              </pre>
+            </>
+          ) : (
+            <div className="flex items-start gap-3">
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">{t.noPatchNeededTitle}</h2>
+                <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                  {t.noPatchNeededDesc}
+                </p>
+              </div>
+            </div>
+          )}
         </section>
       )}
 
@@ -818,10 +1060,9 @@ export function ScanDashboard({
                       </span>
                     </div>
 
-                    <div className="mt-3 text-xs font-semibold text-slate-900">
-                      {language === "lt"
-                        ? cat.label_lt || t.categoryLabels[cat.category]
-                        : cat.label_en || t.categoryLabels[cat.category]}
+                    <div className="mt-3 text-xs font-semibold leading-snug text-slate-900">
+                      {t.categoryLabels[cat.category] ||
+                        (language === "lt" ? cat.label_lt : cat.label_en)}
                     </div>
                   </div>
 
@@ -848,11 +1089,10 @@ export function ScanDashboard({
         </section>
       )}
 
-      {/* Filterable Audit Table (Supabase Security Advisor Style) */}
+      {/* Filterable Audit Table (Keyboard-Accessible Rows, Dev Exhaust Hidden by Default) */}
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-        {/* Table Toolbar */}
         <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
-          {/* Severity / Verdict Tabs */}
+          {/* Verdict Filter Tabs */}
           <div className="flex flex-wrap items-center gap-1.5" role="tablist">
             {(
               [
@@ -906,7 +1146,7 @@ export function ScanDashboard({
               </button>
             )}
 
-            <div className="relative flex-1 sm:w-64 sm:flex-none">
+            <div className="relative flex-1 sm:w-72 sm:flex-none">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
@@ -927,14 +1167,19 @@ export function ScanDashboard({
                 <th className="py-3 pr-3 pl-5">{t.colTest}</th>
                 <th className="px-3 py-3">{t.colCategory}</th>
                 <th className="px-3 py-3">{t.colSeverity}</th>
-                <th className="hidden px-3 py-3 md:table-cell">{t.colMethod}</th>
+                {showTechDetails && (
+                  <th className="hidden px-3 py-3 md:table-cell">{t.colMethod}</th>
+                )}
                 <th className="py-3 pr-5 pl-3 text-right">{t.colStatus}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
               {filteredResults.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-5 py-12 text-center text-xs text-slate-500">
+                  <td
+                    colSpan={showTechDetails ? 5 : 4}
+                    className="px-5 py-12 text-center text-xs text-slate-500"
+                  >
                     {isRunning && scan.results.length === 0
                       ? t.emptyTableWaiting
                       : t.emptyTableNoMatches}
@@ -947,8 +1192,17 @@ export function ScanDashboard({
                   return (
                     <tr
                       key={row.id}
+                      tabIndex={0}
+                      role="button"
+                      aria-label={`${rowTitle} — ${t.rowClickHint}`}
                       onClick={() => setActiveProbeId(row.id)}
-                      className={`group cursor-pointer transition-colors ${
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setActiveProbeId(row.id);
+                        }
+                      }}
+                      className={`group cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-slate-900 ${
                         isSelected ? "bg-slate-100/80" : "hover:bg-slate-50/90"
                       }`}
                     >
@@ -956,19 +1210,21 @@ export function ScanDashboard({
                         <div className="font-medium text-slate-900 group-hover:text-slate-950">
                           {rowTitle}
                         </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-400">
-                          <span>{row.probe_id}</span>
-                          {row.owasp_ref && (
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
-                              {row.owasp_ref}
-                            </span>
-                          )}
-                          {row.eu_ai_act_ref && (
-                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
-                              {row.eu_ai_act_ref}
-                            </span>
-                          )}
-                        </div>
+                        {(showTechDetails || row.eu_ai_act_ref) && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-slate-400">
+                            {showTechDetails && <span>{row.probe_id}</span>}
+                            {showTechDetails && row.owasp_ref && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                                {row.owasp_ref}
+                              </span>
+                            )}
+                            {row.eu_ai_act_ref && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                                {row.eu_ai_act_ref}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </td>
 
                       <td className="px-3 py-3.5 whitespace-nowrap">
@@ -985,9 +1241,11 @@ export function ScanDashboard({
                         <SeverityBadge severity={row.severity} t={t} />
                       </td>
 
-                      <td className="hidden px-3 py-3.5 whitespace-nowrap md:table-cell">
-                        <MethodBadge method={row.evaluation_method} t={t} />
-                      </td>
+                      {showTechDetails && (
+                        <td className="hidden px-3 py-3.5 whitespace-nowrap md:table-cell">
+                          <MethodBadge method={row.evaluation_method} t={t} />
+                        </td>
+                      )}
 
                       <td className="py-3.5 pr-5 pl-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-2">
@@ -1004,64 +1262,7 @@ export function ScanDashboard({
         </div>
       </section>
 
-      {/* Consolidated Copy-Paste Prompt Patch Card */}
-      {scan.status === "completed" && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-          {scan.combined_prompt_patch.trim().length > 0 ? (
-            <>
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div className="space-y-1">
-                  <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
-                    <Sparkles className="h-4 w-4 text-emerald-600" />
-                    <span>{t.combinedPatchTitle}</span>
-                  </h2>
-                  <p className="text-xs leading-relaxed text-slate-500">
-                    {t.combinedPatchSubtitle}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <CopyButton
-                    text={scan.combined_prompt_patch}
-                    label={t.copyFullPatch}
-                    copiedLabel={t.copied}
-                    variant="secondary"
-                  />
-                  <button
-                    type="button"
-                    disabled={actionLoading}
-                    onClick={() => void onRetestWithPatch(scan, scan.combined_prompt_patch)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {actionLoading ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <FlaskConical className="h-3.5 w-3.5 text-emerald-400" />
-                    )}
-                    <span>{t.testPatchInSandbox}</span>
-                  </button>
-                </div>
-              </div>
-
-              <pre className="mt-4 max-h-80 overflow-auto rounded-xl border border-slate-200 bg-slate-50 p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap text-slate-800">
-                {scan.combined_prompt_patch}
-              </pre>
-            </>
-          ) : (
-            <div className="flex items-start gap-3">
-              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900">{t.noPatchNeededTitle}</h2>
-                <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                  {t.noPatchNeededDesc}
-                </p>
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Subtle Base44-style Bottom Banner for Agency White-Label & Weekly Monitoring */}
+      {/* Bottom Banner for Pricing & Agency Pilot Access */}
       {scan.status === "completed" && (
         <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-slate-50/90 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
@@ -1077,7 +1278,7 @@ export function ScanDashboard({
           <button
             type="button"
             onClick={() => setAgencyModalOpen(true)}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 self-start rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 transition-colors hover:border-slate-300 hover:bg-slate-50 sm:self-center"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 self-start rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 sm:self-center"
           >
             <span>{t.agencyBannerCta}</span>
             <ArrowRight className="h-3.5 w-3.5" />
@@ -1090,7 +1291,7 @@ export function ScanDashboard({
         {legalDisclaimer}
       </footer>
 
-      {/* Screen 3: Supabase-Style Right Slide-Over Evidence Drawer */}
+      {/* Screen 3: Right Slide-Over Evidence Drawer */}
       <EvidenceDrawer
         probe={activeProbe}
         language={language}
@@ -1106,59 +1307,13 @@ export function ScanDashboard({
         applyingPatch={actionLoading}
       />
 
-      {/* Agency White-Label & Monitoring Info Modal */}
-      {agencyModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t.agencyModalTitle}
-        >
-          <div
-            onClick={() => setAgencyModalOpen(false)}
-            className="fixed inset-0 bg-slate-900/35 backdrop-blur-[1px]"
-          />
-          <div className="relative z-10 w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-800">
-                  <Building2 className="h-4 w-4" />
-                </div>
-                <h3 className="text-base font-semibold text-slate-900">{t.agencyModalTitle}</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setAgencyModalOpen(false)}
-                aria-label={t.agencyModalClose}
-                className="cursor-pointer rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <p className="mt-3 text-sm text-slate-600">{t.agencyModalIntro}</p>
-
-            <ul className="mt-4 space-y-2.5">
-              {t.agencyModalFeatures.map((feat, idx) => (
-                <li key={idx} className="flex items-start gap-2.5 text-xs leading-relaxed text-slate-700">
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                  <span>{feat}</span>
-                </li>
-              ))}
-            </ul>
-
-            <div className="mt-6 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setAgencyModalOpen(false)}
-                className="cursor-pointer rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
-              >
-                {t.agencyModalClose}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Transparent Pricing & Pilot Lead Capture Modal */}
+      <AgencyPricingModal
+        open={agencyModalOpen}
+        onClose={() => setAgencyModalOpen(false)}
+        language={language}
+        t={t}
+      />
     </div>
   );
 }

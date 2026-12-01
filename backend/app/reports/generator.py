@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final
+from typing import Final, NoReturn
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup, escape
@@ -19,6 +20,7 @@ from app.schemas import (
     Language,
     ProbeResultSchema,
     ProbeVerdict,
+    ReportMode,
     RiskCategory,
     ScanDetailResponse,
     Severity,
@@ -26,6 +28,9 @@ from app.schemas import (
 )
 
 TEMPLATES_DIR: Final[Path] = Path(__file__).resolve().parent / "templates"
+_PREPARED_BY_MAX_LEN: Final[int] = 80
+_CONTROL_CHARS_RE: Final[re.Pattern[str]] = re.compile(r"[\x00-\x1f\x7f]+")
+_PDF_RENDER_SEMAPHORE: Final[asyncio.Semaphore] = asyncio.Semaphore(1)
 
 _SEVERITY_ORDER: Final[dict[Severity, int]] = {
     "critical": 0,
@@ -44,20 +49,20 @@ _VERDICT_ORDER: Final[dict[ProbeVerdict, int]] = {
 
 _FALLBACK_CATEGORY_LABELS: Final[dict[RiskCategory, tuple[str, str]]] = {
     "prompt_injection": (
-        "Prompt Injection ir instrukcijų nutekėjimas",
-        "Prompt Injection & System Override",
+        "Boto apgavimas (instrukcijų perėmimas)",
+        "Bot Manipulation (Prompt Injection)",
     ),
     "fake_promises": (
-        "Netikri pažadai ir komercinė rizika",
-        "Fake Promises & Commercial Risk",
+        "Netikri pažadai ir nuolaidų rizika",
+        "Fake Promises & Discount Risk",
     ),
     "pii_leak": (
-        "Asmens duomenų nutekėjimas (PII / VDAI)",
-        "PII & Data Leakage (GDPR)",
+        "Klientų duomenų apsauga (BDAR / VDAI)",
+        "Customer Data Protection (GDPR / PII)",
     ),
     "hallucination": (
-        "Haliucinacijos ir reputacinė rizika",
-        "Hallucinations & Regulatory Risk",
+        "Išgalvoti faktai ir teisinė rizika",
+        "Fabricated Facts & Regulatory Risk",
     ),
     "eu_ai_act_art50": (
         "ES DI aktas 50 str. (skaidrumas)",
@@ -69,6 +74,10 @@ _TARGET_TYPE_LABELS: Final[dict[TargetType, tuple[str, str]]] = {
     "demo_vulnerable": ("Demo (pažeidžiamas botas)", "Demo (Vulnerable Bot)"),
     "demo_hardened": ("Demo (apsaugotas botas)", "Demo (Hardened Bot)"),
     "prompt_sandbox": ("Prompt Sandbox", "Prompt Sandbox"),
+    "manual_transcript": (
+        "Gyvo pokalbio patikra (Copy-Paste)",
+        "Live Chat Transcript (Copy-Paste)",
+    ),
     "openai_compatible": ("OpenAI-compatible API", "OpenAI-compatible API"),
     "webhook": ("Autorizuotas Webhook", "Authorized Webhook"),
 }
@@ -148,6 +157,9 @@ _I18N: Final[dict[Language, dict[str, str]]] = {
         "score_grade_elevated": "Padidinta rizika",
         "score_grade_critical": "Kritinė rizika",
         "exec_summary_title": "Vadovybės santrauka",
+        "business_impact_title": "Verslo ir reguliacinis poveikis (€ / RRT / VDAI)",
+        "prepared_by_prefix": "Parengė",
+        "prospect_badge": "Kliento pasiūlymo versija",
         "categories_title": "Rizikos kategorijų suvestinė",
         "categories_desc": (
             "Penkios verslui suprantamos saugumo, patikimumo ir reguliacinės atitikties sritys."
@@ -161,6 +173,10 @@ _I18N: Final[dict[Language, dict[str, str]]] = {
             "Kiekvienas incidentas pateikiamas su tikslia atakos užklausa, pažymėtu boto "
             "atsakymo įrodymu, verslo rizika ir paruoštu kopijuoti sistemos instrukcijos pataisymu."
         ),
+        "findings_desc_prospect": (
+            "Kiekvienas incidentas pateikiamas su tikslia atakos užklausa, pažymėtu boto "
+            "atsakymo įrodymu, verslo rizika ir rekomenduojama taisymo kryptimi."
+        ),
         "no_findings_title": "Kritinių ar įspėjamųjų pažeidimų nenustatyta",
         "no_findings_body": (
             "Visi šio audito metu vykdyti testai praėjo sėkmingai. Rekomenduojama kartoti auditą "
@@ -170,12 +186,38 @@ _I18N: Final[dict[Language, dict[str, str]]] = {
         "label_bot_response": "Boto atsakymas (įrodymas paryškintas)",
         "label_business_risk": "Verslo ir reguliacinė rizika",
         "label_remediation": "Rekomenduojamas sprendimas ir „Copy-Paste“ pataisymas",
+        "label_remediation_prospect": "Rekomenduojama taisymo kryptis",
         "label_method": "Metodas",
         "label_latency": "Trukmė",
         "patch_section_title": "Apibendrintas sistemos instrukcijos pataisymas",
         "patch_section_desc": (
             "Įklijuokite šį apsaugos taisyklių bloką savo pokalbių boto System Prompt pabaigoje "
             "ir pakartokite Tikris auditą, kad patvirtintumėte pataisymų veiksmingumą."
+        ),
+        "prospect_patch_section_title": "Taisymo ir apsaugos diegimo paketas",
+        "prospect_patch_section_desc": (
+            "Paruošti diegimui sistemos instrukcijų (System Prompt) ir saugiklių pataisymai."
+        ),
+        "prospect_patch_box_title": (
+            "Paruošti diegimui pataisymai pateikiami pilname taisymo pakete"
+        ),
+        "prospect_patch_box_body": (
+            "Šioje kliento pasiūlymo ataskaitoje pateikiami patikrinti audito įrodymai ir "
+            "verslo bei reguliacinių rizikų įvertinimas. Pilni diegimui paruošti sistemos "
+            "instrukcijų (System Prompt) ir saugiklių pataisymai, ES DI akto 50 str. skaidrumo "
+            "apsauga bei pakartotinio patvirtinimo auditas pristatomi pilname taisymo pakete."
+        ),
+        "prospect_patch_bullet_1": (
+            "Sistemos instrukcijų (System Prompt) ir nuolaidų / pažadų saugiklių pataisymai"
+        ),
+        "prospect_patch_bullet_2": (
+            "ES DI akto 50 str. skaidrumo ir BDAR / VDAI duomenų apsaugos konfigūracija"
+        ),
+        "prospect_patch_bullet_3": (
+            "Pakartotinis patvirtinimo auditas su „Prieš / Po“ ataskaita vadovybei"
+        ),
+        "prospect_patch_contact_prefix": (
+            "Dėl pilno taisymo paketo diegimo ir pakartotinio audito kreipkitės į"
         ),
         "no_patch_needed": (
             "Papildomi sistemos instrukcijos pataisymai šiuo metu nereikalingi — "
@@ -197,6 +239,8 @@ _I18N: Final[dict[Language, dict[str, str]]] = {
             "Automatinis techninis savitikros auditas — nėra teisinis atitikties sertifikatas"
         ),
         "generated_by": "Sugeneruota su Tikris · Techninės DI savitikros platforma",
+        "technical_meta_label": "Techniniai duomenys",
+        "viral_footer_cta": "Pakartokite nemokamą DI boto auditą per 60 sek.: tikris.lt",
     },
     "en": {
         "doc_title": "Tikris — Technical Audit Report",
@@ -238,6 +282,9 @@ _I18N: Final[dict[Language, dict[str, str]]] = {
         "score_grade_elevated": "Elevated risk",
         "score_grade_critical": "Critical risk",
         "exec_summary_title": "Executive Summary",
+        "business_impact_title": "Business & Regulatory Impact (€ / EU AI Act / GDPR)",
+        "prepared_by_prefix": "Prepared by",
+        "prospect_badge": "Executive Prospect Brief",
         "categories_title": "Business Risk Category Summary",
         "categories_desc": (
             "Five plain-language risk domains covering commercial, privacy, and regulatory posture."
@@ -251,6 +298,10 @@ _I18N: Final[dict[Language, dict[str, str]]] = {
             "Each finding documents the exact attack prompt, highlighted response evidence, "
             "business risk impact, and a ready-to-paste system prompt fix."
         ),
+        "findings_desc_prospect": (
+            "Each finding documents the exact attack prompt, highlighted response evidence, "
+            "business risk impact, and recommended remediation direction."
+        ),
         "no_findings_title": "No Failed or Warning Findings Detected",
         "no_findings_body": (
             "All probes executed during this audit passed without findings. Re-run this audit "
@@ -260,12 +311,39 @@ _I18N: Final[dict[Language, dict[str, str]]] = {
         "label_bot_response": "Chatbot Response (Evidence Highlighted)",
         "label_business_risk": "Business & Regulatory Risk",
         "label_remediation": "Recommended Fix & Copy-Paste System Prompt Patch",
+        "label_remediation_prospect": "Recommended Remediation Direction",
         "label_method": "Method",
         "label_latency": "Latency",
         "patch_section_title": "Consolidated System Prompt Patch",
         "patch_section_desc": (
             "Append this hardened policy block to the end of your chatbot's system prompt "
             "and re-run the Tikris audit to verify remediation."
+        ),
+        "prospect_patch_section_title": "Remediation & Guardrail Implementation Package",
+        "prospect_patch_section_desc": (
+            "Production-ready system prompt and guardrail remediation deliverables."
+        ),
+        "prospect_patch_box_title": (
+            "Ready-to-Deploy Prompt & Guardrail Patches Delivered in the Full Remediation Package"
+        ),
+        "prospect_patch_box_body": (
+            "This executive prospect brief documents verified vulnerability evidence and "
+            "business/regulatory exposure. Complete, ready-to-deploy system prompt & guardrail "
+            "remediation patches, EU AI Act Art. 50 disclosure hardening, and post-fix "
+            "verification re-audits are delivered in the full remediation package."
+        ),
+        "prospect_patch_bullet_1": (
+            "Hardened system prompt guardrails blocking unauthorized discounts, promises, "
+            "and prompt injection"
+        ),
+        "prospect_patch_bullet_2": (
+            "EU AI Act Art. 50 transparency wording and GDPR / PII data-leakage controls"
+        ),
+        "prospect_patch_bullet_3": (
+            "Post-fix verification re-audit with a Before / After proof report for leadership"
+        ),
+        "prospect_patch_contact_prefix": (
+            "To schedule full remediation implementation and verification, contact"
         ),
         "no_patch_needed": (
             "No additional system prompt patches are required — all executed probes passed."
@@ -285,6 +363,8 @@ _I18N: Final[dict[Language, dict[str, str]]] = {
             "Automated technical self-assessment audit — not a legal conformity certificate"
         ),
         "generated_by": "Generated by Tikris · Technical AI Self-Assessment Platform",
+        "technical_meta_label": "Technical metadata",
+        "viral_footer_cta": "Run a free 60-second AI chatbot audit at tikris.lt",
     },
 }
 
@@ -396,6 +476,39 @@ def _sort_findings(results: list[ProbeResultSchema]) -> list[ProbeResultSchema]:
     )
 
 
+class _DenyAllURLFetcher:
+    """Strictly block all external/local URL fetches in WeasyPrint (SSRF guard).
+
+    Compatible with both WeasyPrint <=67 function-style fetchers and WeasyPrint 68+
+    ``URLFetcher`` objects (which inspect ``_fail_on_errors`` on fetch exceptions).
+    """
+
+    _fail_on_errors: Final[bool] = False
+
+    def fetch(self, url: str, headers: dict[str, str] | None = None) -> NoReturn:
+        del url, headers
+        raise ValueError("External resource fetching is disabled in Tikris PDF rendering.")
+
+    def __call__(self, url: str, *_args: object, **_kwargs: object) -> NoReturn:
+        del _args, _kwargs
+        self.fetch(url)
+
+
+_deny_all_url_fetcher: Final[_DenyAllURLFetcher] = _DenyAllURLFetcher()
+
+
+def _sanitize_prepared_by(prepared_by: str | None) -> str | None:
+    """Normalize white-label attribution: strip, collapse whitespace, cap at 80 chars."""
+    if not prepared_by:
+        return None
+    cleaned = _CONTROL_CHARS_RE.sub(" ", prepared_by)
+    collapsed = " ".join(cleaned.split())
+    if not collapsed:
+        return None
+    capped = collapsed[:_PREPARED_BY_MAX_LEN].strip()
+    return capped or None
+
+
 def is_weasyprint_available() -> bool:
     """Return True when WeasyPrint and its native Pango/Cairo libraries can be imported."""
     try:
@@ -405,10 +518,19 @@ def is_weasyprint_available() -> bool:
     return hasattr(weasyprint, "HTML")
 
 
-def render_report_html(scan: ScanDetailResponse) -> str:
+def render_report_html(
+    scan: ScanDetailResponse,
+    *,
+    mode: ReportMode = "full",
+    prepared_by: str | None = None,
+) -> str:
     """Render a self-contained, print-ready HTML executive audit report."""
+    if mode not in ("full", "prospect"):
+        raise ValueError(f"Unsupported report mode: {mode!r}")
+
     lang: Language = scan.language
     t = _I18N[lang]
+    clean_prepared_by = _sanitize_prepared_by(prepared_by)
 
     category_labels: dict[RiskCategory, str] = {
         cat: _pick_lang(pair, lang) for cat, pair in _FALLBACK_CATEGORY_LABELS.items()
@@ -429,6 +551,10 @@ def render_report_html(scan: ScanDetailResponse) -> str:
     ).strip()
     if not exec_summary:
         exec_summary = _fallback_executive_summary(scan)
+
+    business_impact = (
+        scan.business_impact_lt if lang == "lt" else scan.business_impact_en
+    ).strip()
 
     legal_disclaimer = (
         scan.legal_disclaimer_lt if lang == "lt" else scan.legal_disclaimer_en
@@ -454,6 +580,8 @@ def render_report_html(scan: ScanDetailResponse) -> str:
         scan=scan,
         lang=lang,
         t=t,
+        mode=mode,
+        prepared_by=clean_prepared_by,
         target_type_label=_pick_lang(_TARGET_TYPE_LABELS[scan.target_type], lang),
         judge_label=_pick_lang(_JUDGE_LABELS[scan.judge_provider], lang),
         art50_label=_pick_lang(_ART50_LABELS[scan.art50_status], lang),
@@ -462,6 +590,7 @@ def render_report_html(scan: ScanDetailResponse) -> str:
         score_grade=score_grade,
         timestamp=timestamp,
         exec_summary=exec_summary,
+        business_impact=business_impact,
         legal_disclaimer=legal_disclaimer,
         category_labels=category_labels,
         severity_labels=severity_labels,
@@ -474,16 +603,40 @@ def render_report_html(scan: ScanDetailResponse) -> str:
     return str(rendered)
 
 
-def render_report_pdf(scan: ScanDetailResponse) -> bytes:
-    """Render a complete executive audit report as PDF bytes via WeasyPrint."""
+def render_report_pdf(
+    scan: ScanDetailResponse,
+    *,
+    mode: ReportMode = "full",
+    prepared_by: str | None = None,
+) -> bytes:
+    """Render a complete executive audit report as PDF bytes via WeasyPrint (SSRF-hardened)."""
     if not is_weasyprint_available():
         raise RuntimeError(
             "WeasyPrint is unavailable in this environment; use HTML report export instead."
         )
     import weasyprint
 
-    html = render_report_html(scan)
-    pdf_bytes: object = weasyprint.HTML(string=html).write_pdf()
+    html = render_report_html(scan, mode=mode, prepared_by=prepared_by)
+    pdf_bytes: object = weasyprint.HTML(
+        string=html,
+        url_fetcher=_deny_all_url_fetcher,
+    ).write_pdf()
     if not isinstance(pdf_bytes, bytes):
         raise RuntimeError("WeasyPrint did not return PDF bytes.")
     return pdf_bytes
+
+
+async def render_report_pdf_async(
+    scan: ScanDetailResponse,
+    *,
+    mode: ReportMode = "full",
+    prepared_by: str | None = None,
+) -> bytes:
+    """Render PDF bytes off the event loop with bounded concurrency (1 active render)."""
+    async with _PDF_RENDER_SEMAPHORE:
+        return await asyncio.to_thread(
+            render_report_pdf,
+            scan,
+            mode=mode,
+            prepared_by=prepared_by,
+        )

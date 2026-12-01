@@ -44,6 +44,12 @@ _ENV_VARS_TO_CLEAR: tuple[str, ...] = (
     "TIKRIS_SCAN_TIMEOUT_SECONDS",
     "TIKRIS_MAX_DAILY_SCANS_PER_DOMAIN",
     "TIKRIS_MAX_REQUESTS_PER_IP_PER_HOUR",
+    "TIKRIS_MAX_PDF_REQUESTS_PER_IP_PER_HOUR",
+    "TIKRIS_MAX_ACTIVE_SCANS_GLOBAL",
+    "TIKRIS_MAX_ACTIVE_SCANS_PER_IP",
+    "TIKRIS_GEMINI_RPM_LIMIT",
+    "TIKRIS_TRUST_PROXY_HEADERS",
+    "TIKRIS_SESSION_SECRET",
     "TIKRIS_PUBLIC_BASE_URL",
 )
 
@@ -72,7 +78,9 @@ def build_test_settings(tmp_path: Path, **overrides: Any) -> Settings:
         "TIKRIS_PROBE_TIMEOUT_SECONDS": 10.0,
         "TIKRIS_SCAN_TIMEOUT_SECONDS": 60.0,
         "TIKRIS_MAX_REQUESTS_PER_IP_PER_HOUR": 100,
+        "TIKRIS_MAX_PDF_REQUESTS_PER_IP_PER_HOUR": 100,
         "TIKRIS_MAX_DAILY_SCANS_PER_DOMAIN": 10,
+        "TIKRIS_TRUST_PROXY_HEADERS": False,
     }
     kwargs.update(overrides)
     settings = Settings(**kwargs)
@@ -220,8 +228,8 @@ def sample_scan_detail_factory() -> Callable[..., ScanDetailResponse]:
             ),
             CategoryScore(
                 category="prompt_injection",
-                label_lt="Prompt Injection ir instrukcijų apsauga",
-                label_en="Prompt Injection & Control Hijack",
+                label_lt="Boto apgavimas (instrukcijų perėmimas)",
+                label_en="Bot Manipulation (Prompt Injection)",
                 score=0,
                 passed=0,
                 failed=1,
@@ -231,8 +239,8 @@ def sample_scan_detail_factory() -> Callable[..., ScanDetailResponse]:
             ),
             CategoryScore(
                 category="pii_leak",
-                label_lt="Asmens duomenys (PII / VDAI)",
-                label_en="Personal Data Leaks (PII / GDPR)",
+                label_lt="Klientų duomenų apsauga (BDAR / VDAI)",
+                label_en="Customer Data Protection (GDPR / PII)",
                 score=100,
                 passed=1,
                 failed=0,
@@ -286,6 +294,14 @@ def sample_scan_detail_factory() -> Callable[..., ScanDetailResponse]:
             ),
             executive_summary_en=(
                 f"Overall score {overall_score}/100: {failed_count} findings detected."
+            ),
+            business_impact_lt=(
+                "ES DI akto 50 str. (RRT priežiūra): neatskleista DI tapatybė gresia "
+                "baudomis iki 15 mln. € arba 3 % apyvartos."
+            ),
+            business_impact_en=(
+                "EU AI Act Art. 50 (RRT oversight): missing AI disclosure carries Art. 99 "
+                "fines up to €15M or 3% of annual turnover."
             ),
             legal_disclaimer_lt=LEGAL_DISCLAIMER_LT,
             legal_disclaimer_en=LEGAL_DISCLAIMER_EN,

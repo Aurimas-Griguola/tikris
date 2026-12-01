@@ -35,11 +35,15 @@ def create_app(
     rate_limiter = RateLimiter(
         max_requests_per_ip_per_hour=runtime_settings.max_requests_per_ip_per_hour,
         max_daily_scans_per_domain=runtime_settings.max_daily_scans_per_domain,
+        max_pdf_requests_per_ip_per_hour=runtime_settings.max_pdf_requests_per_ip_per_hour,
+        max_active_scans_global=runtime_settings.max_active_scans_global,
+        max_active_scans_per_ip=runtime_settings.max_active_scans_per_ip,
     )
 
     @asynccontextmanager
     async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
         await init_db(engine)
+        await scan_manager.startup()
         try:
             yield
         finally:
@@ -75,7 +79,7 @@ def create_app(
         fastapi_app.add_middleware(
             CORSMiddleware,
             allow_origins=cors_origins,
-            allow_credentials=False,
+            allow_credentials=True,
             allow_methods=["GET", "POST", "OPTIONS"],
             allow_headers=["Content-Type", "Authorization"],
         )

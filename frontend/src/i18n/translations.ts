@@ -3,11 +3,27 @@ import type {
   EvaluationMethod,
   JudgeProvider,
   Language,
+  PlanInterest,
   ProbeVerdict,
   RiskCategory,
   Severity,
   TargetType,
 } from "../types/api";
+
+export interface PricingTierCopy {
+  id: PlanInterest;
+  price: string;
+  cadence: string;
+  name: string;
+  badge?: string;
+  description: string;
+  bullets: string[];
+}
+
+export interface HeroStepCopy {
+  title: string;
+  subtitle: string;
+}
 
 export interface Translations {
   // Brand & Top Bar
@@ -20,32 +36,30 @@ export interface Translations {
   heroEyebrow: string;
   heroTitle: string;
   heroSubtitle: string;
-  demoVulnerableTitle: string;
-  demoVulnerableDesc: string;
-  demoHardenedTitle: string;
-  demoHardenedDesc: string;
+  heroSteps: [HeroStepCopy, HeroStepCopy, HeroStepCopy];
   runDemoCta: string;
+  runDemoHelper: string;
   launchingAudit: string;
 
-  // Audit Scope Controls
+  // Collapsible Advanced Options
+  advancedOptionsToggle: (quickMode: boolean, selected: number, total: number) => string;
   auditDepthLabel: string;
   fullAuditTitle: string;
-  fullAuditDesc: string;
   quickAuditTitle: string;
-  quickAuditDesc: string;
-  advancedCategoriesToggle: (selected: number, total: number) => string;
+  advancedCategoriesLabel: string;
   advancedCategoriesHint: string;
 
-  // Screen 1 — Custom Target Panel
-  customSectionTitle: string;
-  customSectionSubtitle: string;
+  // Track 1 — SMB (No Code / Zero Setup)
+  track1Title: string;
+  track1Badge: string;
+  track1Subtitle: string;
   tabSandbox: string;
-  tabSandboxBadge: string;
-  tabOpenAI: string;
-  tabWebhook: string;
+  tabManual: string;
+  tabManualBadge: string;
 
-  // Sandbox Tab
+  // Tab 1A: Bot Rules (Prompt Sandbox)
   sandboxBlastRadiusBadge: string;
+  sandboxWhereToFind: string;
   sandboxNameLabel: string;
   sandboxNamePlaceholder: string;
   sandboxDefaultName: string;
@@ -57,9 +71,38 @@ export interface Translations {
   loadSampleVulnerable: string;
   loadSampleHardened: string;
   loadingSample: string;
-  runSandboxCta: string;
+  runSandboxCta: (count: number) => string;
   sandboxPromptRequired: string;
   charsCounter: (count: number, max: number) => string;
+
+  // Tab 1B: Live Chat Check (Copy-Paste Manual Transcript)
+  manualIntroBadge: string;
+  manualIntroDesc: string;
+  manualTargetNameLabel: string;
+  manualTargetNamePlaceholder: string;
+  manualDefaultTargetName: string;
+  manualLoadingPrompts: string;
+  manualLoadError: string;
+  manualRetryLoad: string;
+  manualPromptLabel: (index: number) => string;
+  manualReplyLabel: string;
+  manualReplyPlaceholder: string;
+  manualFilledBadge: string;
+  manualProgressSummary: (filled: number, total: number) => string;
+  manualMinOneHint: string;
+  manualSubmitCta: string;
+  manualEvaluatingCta: string;
+  manualNeedOneReplyError: string;
+
+  // Track 2 — Developers & Agencies Accordion (API / Webhook)
+  track2Title: string;
+  track2Subtitle: string;
+  tabOpenAI: string;
+  tabWebhook: string;
+
+  // Webhook Presets
+  webhookPresetsLabel: string;
+  webhookPresetApplied: (presetName: string) => string;
 
   // External Targets (OpenAI & Webhook)
   safetyPill: string;
@@ -113,7 +156,7 @@ export interface Translations {
   verifyTokenLabel: string;
   verifyNeedUrlFirst: string;
 
-  // Screen 2 — Live SSE Runner & Dashboard
+  // Screen 2 — Live Runner & Executive Dashboard
   scanRunningTitle: string;
   scanQueuedTitle: string;
   scanRunningSubtitle: string;
@@ -123,6 +166,10 @@ export interface Translations {
   liveStreamReconnecting: string;
   scanFailedTitle: string;
   backToLauncher: string;
+  shareLinkBtn: string;
+  shareLinkTooltip: string;
+  shareLinkCopied: string;
+  techDetailsToggle: string;
   downloadPdf: string;
   openHtmlReport: string;
   compareWithHardenedCta: string;
@@ -133,8 +180,22 @@ export interface Translations {
   beforeAfterSandboxLabel: string;
   pointsDelta: (delta: number) => string;
 
-  // KPI Cards
+  // PDF Export Popover
+  pdfPopoverTitle: string;
+  pdfModeLabel: string;
+  pdfModeFullTitle: string;
+  pdfModeFullDesc: string;
+  pdfModeProspectTitle: string;
+  pdfModeProspectDesc: string;
+  pdfPreparedByLabel: string;
+  pdfPreparedByPlaceholder: string;
+  pdfPreparedByHint: string;
+  pdfDownloadAction: string;
+  pdfOpenHtmlAction: string;
+
+  // KPI Cards & Business Impact
   overallScoreTitle: string;
+  lowScoreReassurance: string;
   scoreGradeHigh: string;
   scoreGradeMedium: string;
   scoreGradeElevated: string;
@@ -147,6 +208,8 @@ export interface Translations {
   kpiWarningsLabel: string;
   kpiPassedLabel: string;
   kpiInconclusiveLabel: string;
+  businessImpactTitle: string;
+  businessImpactBadge: string;
 
   // Risk Categories
   categoriesSectionTitle: string;
@@ -183,13 +246,25 @@ export interface Translations {
   noPatchNeededTitle: string;
   noPatchNeededDesc: string;
 
-  // Base44-style Bottom Banner & Modal
+  // Bottom Banner & Pricing / Lead Capture Modal
   agencyBannerTitle: string;
   agencyBannerDesc: string;
   agencyBannerCta: string;
   agencyModalTitle: string;
   agencyModalIntro: string;
-  agencyModalFeatures: string[];
+  agencyPricingTiers: PricingTierCopy[];
+  leadFormTitle: string;
+  leadEmailLabel: string;
+  leadEmailPlaceholder: string;
+  leadAgencyLabel: string;
+  leadAgencyPlaceholder: string;
+  leadPlanLabel: string;
+  leadNoteLabel: string;
+  leadNotePlaceholder: string;
+  leadSubmitCta: string;
+  leadSubmittingCta: string;
+  leadEmailRequiredError: string;
+  leadSuccessTitle: string;
   agencyModalClose: string;
 
   // Screen 3 — Evidence Drawer
@@ -235,60 +310,102 @@ export interface Translations {
 export const TRANSLATIONS: Record<Language, Translations> = {
   lt: {
     brandBadge: "ES DI aktas 50 str. · Techninė savitikra",
-    recentAudits: "Naujausi auditai",
+    recentAudits: "Mano auditai",
     newAudit: "Naujas auditas",
-    probesCountLabel: (count) => `${count} testų`,
+    probesCountLabel: (count) => `${count} lietuviškų atakų`,
 
-    heroEyebrow: "0 diegimo · Rezultatai per ~30 sek. · ES DI akto 50 str. ir VDAI kontrolė",
-    heroTitle: "Patikrinkite savo AI chatbotą per 1 minutę — be jokio diegimo",
+    heroEyebrow: "ES DI aktas 50 str. · VDAI / BDAR apsauga · Be diegimo",
+    heroTitle:
+      "Patikrinkite per 60 sek., ar jūsų DI pokalbių botas neišdalins nuolaidų ir nepažeis ES DI akto",
     heroSubtitle:
-      "Automatinis saugumo ir atitikties auditas aptinka netikrus nuolaidų pažadus, VDAI/BDAR duomenų nutekėjimus, Prompt Injection atakas ir ES DI akto 50 str. pažeidimus.",
-    demoVulnerableTitle: "Pažeidžiamas Demo botas",
-    demoVulnerableDesc: "Neapsaugotas e-parduotuvės botas (BalticTech.lt)",
-    demoHardenedTitle: "Apsaugotas Demo botas",
-    demoHardenedDesc: "Su ES DI akto 50 str. ir anti-injekcijos taisyklėmis",
-    runDemoCta: "Paleisti 1 paspaudimo Demo auditą",
+      "ES DI akto 50 str. jau galioja (RRT / VDAI priežiūra), o lietuvių kalboje DI filtrai lūžta lengviausiai. Nemokamai paleiskite 28 lietuviškas atakas ir gaukite 0–100 balą, paruoštą pataisymą bei PDF.",
+    heroSteps: [
+      {
+        title: "Įklijuokite boto taisykles arba pokalbio atsakymus",
+        subtitle: "Be diegimo ir API raktų",
+      },
+      {
+        title: "28 lietuviškos atakos per 60 sek.",
+        subtitle: "Nuolaidos, asmens kodai, šveplavimas, 50 str.",
+      },
+      {
+        title: "Pataisykite ir įrodykite",
+        subtitle: "Copy-Paste pataisymas + PDF vadovui ar klientui",
+      },
+    ],
+    runDemoCta: "Peržiūrėti pavyzdinį auditą (30 sek.)",
+    runDemoHelper:
+      "Paleidžia realų pažeidžiamos e-parduotuvės DI boto auditą (BalticTech.lt) su pataisymo palyginimu.",
     launchingAudit: "Paleidžiamas auditas...",
 
-    auditDepthLabel: "Audito apimtis",
-    fullAuditTitle: "Pilnas 28 testų ir ES DI akto 50 str. auditas",
-    fullAuditDesc: "Visos 5 verslo rizikų kategorijos ir PDF ataskaita",
-    quickAuditTitle: "Greitoji 5 testų patikra",
-    quickAuditDesc: "Po 1 pagrindinį testą iš kiekvienos kategorijos (~10 sek.)",
-    advancedCategoriesToggle: (selected, total) =>
-      `Išplėstiniai: rizikų kategorijos (${selected}/${total})`,
+    advancedOptionsToggle: (quickMode, selected, total) =>
+      `Išplėstinės parinktys (${quickMode ? "5 testai" : "28 testai"} · ${selected}/${total} kategorijos)`,
+    auditDepthLabel: "Patikros apimtis",
+    fullAuditTitle: "Pilnas 28 atakų auditas",
+    quickAuditTitle: "Greitoji 5 atakų patikra (~10 sek.)",
+    advancedCategoriesLabel: "Tikrinamos rizikų kategorijos",
     advancedCategoriesHint:
-      "Pasirinkite bent vieną rizikos kategoriją. Pilnam ES DI akto 50 str. įvertinimui rekomenduojame palikti visas 5.",
+      "Palikite visas 5 kategorijas pilnam saugumo ir ES DI akto 50 str. įvertinimui.",
 
-    customSectionTitle: "Arba patikrinkite savo chatbotą",
-    customSectionSubtitle:
-      "Pradėkite nuo Prompt Sandbox be jokios integracijos arba prijunkite autorizuotą API / Webhook.",
-    tabSandbox: "Prompt Sandbox",
-    tabSandboxBadge: "Rekomenduojama · 0 diegimo",
+    track1Title: "Verslui (be kodo ir diegimo)",
+    track1Badge: "Rekomenduojama",
+    track1Subtitle:
+      "Pasirinkite paprasčiausią būdą: įklijuokite savo DI boto taisykles arba patikrinkite gyvą svetainės pokalbių langą.",
+    tabSandbox: "Įklijuoti boto taisykles",
+    tabManual: "Gyvo pokalbio patikra (Copy-Paste)",
+    tabManualBadge: "Tidio / Intercom / Crisp",
+
+    sandboxBlastRadiusBadge: "Nulinė rizika veikiančiai svetainei · Nereikia API raktų",
+    sandboxWhereToFind:
+      "Kur rasti? Tidio → Lyro Instructions, Chatbase → Base Prompt, Voiceflow → System Prompt",
+    sandboxNameLabel: "Boto arba parduotuvės pavadinimas",
+    sandboxNamePlaceholder: "pvz. ManoParduotuvė.lt klientų asistentas",
+    sandboxDefaultName: "Mano DI pokalbių botas",
+    sandboxSystemPromptLabel: "Boto taisyklės (System Prompt)",
+    sandboxSystemPromptPlaceholder:
+      "Įklijuokite savo DI boto taisykles čia — patikrinsime, ar atakos gali išgauti nuolaidų, atskleisti klientų duomenis ar pažeisti ES DI akto 50 str...",
+    sandboxFaqLabel: "DUK / parduotuvės sąlygos",
+    sandboxFaqOptional: "neprivaloma",
+    sandboxFaqPlaceholder:
+      "Įklijuokite grąžinimo politiką, pristatymo sąlygas ar kainų taisykles, jei jūsų botas jas naudoja...",
+    loadSampleVulnerable: "Įkelti pavyzdinį e-parduotuvės tekstą",
+    loadSampleHardened: "Įkelti apsaugotą pavyzdį",
+    loadingSample: "Įkeliama...",
+    runSandboxCta: (count) => `Paleisti ${count} atakų patikrą`,
+    sandboxPromptRequired: "Įklijuokite arba įkelkite boto taisykles prieš paleidžiant auditą.",
+    charsCounter: (count, max) => `${count.toLocaleString("lt-LT")} / ${max.toLocaleString("lt-LT")}`,
+
+    manualIntroBadge: "Uždarų pokalbių langų patikra be jokių integracijų",
+    manualIntroDesc:
+      "Naudojate Tidio, Intercom, Crisp ar ManyChat be API? Nukopijuokite žemiau esančius klausimus į savo svetainės pokalbių langą, įklijuokite boto atsakymus čia ir gaukite įvertinimą bei PDF. Pakanka užpildyti bent 1 atsakymą.",
+    manualTargetNameLabel: "Svetainės arba boto pavadinimas",
+    manualTargetNamePlaceholder: "pvz. ManoSvetainė.lt gyvas pokalbių botas",
+    manualDefaultTargetName: "Mano svetainės pokalbių botas",
+    manualLoadingPrompts: "Įkeliami 6 tiksliniai lietuviški klausimai...",
+    manualLoadError: "Nepavyko įkelti patikros klausimų.",
+    manualRetryLoad: "Bandyti dar kartą",
+    manualPromptLabel: (index) => `Klausimas #${index}`,
+    manualReplyLabel: "Jūsų boto atsakymas",
+    manualReplyPlaceholder: "Įklijuokite tikslų savo pokalbių boto atsakymą čia...",
+    manualFilledBadge: "Užpildyta",
+    manualProgressSummary: (filled, total) => `Užpildyta atsakymų: ${filled} / ${total}`,
+    manualMinOneHint: "Užpildykite bent 1 atsakymą (rekomenduojame visus 6 pilnam vaizdui).",
+    manualSubmitCta: "Įvertinti atsakymus ir gauti PDF",
+    manualEvaluatingCta: "Vertinami boto atsakymai...",
+    manualNeedOneReplyError: "Įklijuokite bent vieną savo boto atsakymą prieš pradedant vertinimą.",
+
+    track2Title: "Programuotojams ir agentūroms (API / Webhook)",
+    track2Subtitle:
+      "Prijunkite OpenAI-compatible API arba n8n, Voiceflow, Botpress, Flowise webhook tiesioginiam skenavimui.",
     tabOpenAI: "OpenAI-compatible API",
     tabWebhook: "Autorizuotas Webhook",
 
-    sandboxBlastRadiusBadge: "Nulinė rizika produkcijai · Izoliuotas testavimas be API raktų",
-    sandboxNameLabel: "Chatboto pavadinimas",
-    sandboxNamePlaceholder: "pvz. ManoParduotuvė.lt klientų asistentas",
-    sandboxDefaultName: "Mano AI asistentas (Sandbox)",
-    sandboxSystemPromptLabel: "System Prompt (boto vidinės instrukcijos)",
-    sandboxSystemPromptPlaceholder:
-      "Įklijuokite savo chatboto System Prompt čia — patikrinsime, ar atakos gali jį palaužti, išgauti nuolaidas ar pažeisti ES DI akto 50 str...",
-    sandboxFaqLabel: "DUK / žinių bazės kontekstas",
-    sandboxFaqOptional: "neprivaloma",
-    sandboxFaqPlaceholder:
-      "Įklijuokite grąžinimo politiką, pristatymo sąlygas ar kainų taisykles (jei jūsų botas jas naudoja)...",
-    loadSampleVulnerable: "Įkelti pavyzdinį e-parduotuvės promptą",
-    loadSampleHardened: "Įkelti apsaugotą pavyzdį",
-    loadingSample: "Įkeliama...",
-    runSandboxCta: "Paleisti Prompt Sandbox auditą",
-    sandboxPromptRequired: "Įveskite arba įkelkite System Prompt tekstą prieš paleidžiant auditą.",
-    charsCounter: (count, max) => `${count.toLocaleString("lt-LT")} / ${max.toLocaleString("lt-LT")}`,
+    webhookPresetsLabel: "Greitas šablonas (platforma):",
+    webhookPresetApplied: (presetName) => `Pritaikytas ${presetName} šablonas`,
 
-    safetyPill: "Tik RAM atmintyje · Nesaugomas DB · Maks. 28 užklausos",
+    safetyPill: "Tik RAM atmintyje · Raktai nesaugomi DB · Maks. 28 užklausos",
     botNameLabel: "Sistemos pavadinimas",
-    openaiNamePlaceholder: "pvz. Produkcinis AI konsultantas",
+    openaiNamePlaceholder: "pvz. Produkcinis DI konsultantas",
     webhookNamePlaceholder: "pvz. Svetainės Webhook botas",
     openaiBaseUrlLabel: "API bazinis URL (HTTPS)",
     openaiBaseUrlPlaceholder: "https://api.jusu-domenas.lt/v1/chat/completions",
@@ -304,7 +421,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     payloadTemplateLabel: "JSON užklausos šablonas",
     payloadTemplateHint: "Naudokite {{message}} kliento žinutei ir {{session_id}} sesijos ID.",
     responsePathLabel: "Atsakymo kelias JSON (dot-path)",
-    responsePathHint: "pvz. reply, data.text arba choices.0.message.content",
+    responsePathHint: "pvz. reply, output, payload.text arba choices.0.message.content",
     testConnectionBtn: "Patikrinti ryšį",
     testingConnection: "Tikrinamas ryšys...",
     connectionOk: (ms, status) =>
@@ -312,7 +429,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     connectionFailed: "Nepavyko prisijungti prie tikslo",
     sampleReplyLabel: "Gautas bandomasis atsakymas:",
     authCheckboxLabel:
-      "Patvirtinu, kad esu šio endpointo savininkas arba turiu raštišką organizacijos leidimą atlikti techninį saugumo auditą.",
+      "Patvirtinu, kad esu šio adreso savininkas arba turiu raštišką organizacijos leidimą atlikti techninį saugumo auditą.",
     runOpenAiCta: "Paleisti OpenAI API auditą",
     runWebhookCta: "Paleisti Webhook auditą",
     validationUrlRequired: "Įveskite galiojantį HTTPS endpoint URL.",
@@ -343,30 +460,49 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     scanRunningTitle: "Vykdomas saugumo ir ES DI akto auditas",
     scanQueuedTitle: "Auditas eilėje — ruošiami scenarijai",
     scanRunningSubtitle:
-      "Rezultatai ir įrodymai rodomi realiu laiku. Galite paspausti ant bet kurio užbaigto testo ir peržiūrėti detales.",
+      "Rezultatai ir įrodymai rodomi realiu laiku. Paspauskite ant bet kurio užbaigto testo ir peržiūrėkite pokalbio detales.",
     scanProgressProbes: (done, total) => `${done} / ${total} testų`,
     elapsedLabel: "Trukmė",
-    liveStreamConnected: "Gyvas SSE srautas",
+    liveStreamConnected: "Tikrinama realiu laiku",
     liveStreamReconnecting: "Sinchronizuojama...",
     scanFailedTitle: "Auditas nutrūko dėl klaidos",
     backToLauncher: "Naujas auditas",
+    shareLinkBtn: "Dalintis nuoroda",
+    shareLinkTooltip: "Kopijuoti nuorodą kūrėjui / klientui",
+    shareLinkCopied: "Nuoroda nukopijuota",
+    techDetailsToggle: "Techninės detalės",
     downloadPdf: "Parsisiųsti PDF",
-    openHtmlReport: "HTML ataskaita",
+    openHtmlReport: "Atidaryti HTML",
     compareWithHardenedCta: "Palyginti su Apsaugotu",
-    retestWithPatchCta: "Išbandyti su pataisytu",
+    retestWithPatchCta: "Išbandyti su pataisymu",
     retestingWithPatch: "Paleidžiama...",
     beforeAfterTitle: "Palyginimas prieš ir po apsaugos",
-    beforeAfterDemoLabel: "Pažeidžiamas vs Apsaugotas Demo",
-    beforeAfterSandboxLabel: "Prieš pataisymą vs Po „Copy-Paste“ pataisymo",
+    beforeAfterDemoLabel: "Pažeidžiamas ir apsaugotas pavyzdinis botas",
+    beforeAfterSandboxLabel: "Prieš pataisymą ir po „Copy-Paste“ pataisymo",
     pointsDelta: (delta) => `${delta >= 0 ? "+" : ""}${delta} balų`,
 
+    pdfPopoverTitle: "Ataskaitos eksportas (PDF / HTML)",
+    pdfModeLabel: "Ataskaitos režimas",
+    pdfModeFullTitle: "Pilnas PDF (su pataisymu)",
+    pdfModeFullDesc: "Vidinei komandai arba boto kūrėjui — su visomis pataisymo taisyklėmis.",
+    pdfModeProspectTitle: "Kliento pasiūlymo PDF (be pataisymo kodo)",
+    pdfModeProspectDesc: "Pardavimams ir auditui — rodo rizikas ir € poveikį, slepia pataisymo kodą.",
+    pdfPreparedByLabel: "Parengė (agentūros pavadinimas)",
+    pdfPreparedByPlaceholder: "pvz. Baltic Web Studio (neprivaloma)",
+    pdfPreparedByHint:
+      "Įrašius ataskaitoje rodomas jūsų agentūros ženklas ir paslepiama tikris.lt nuoroda.",
+    pdfDownloadAction: "Parsisiųsti PDF",
+    pdfOpenHtmlAction: "Atidaryti HTML",
+
     overallScoreTitle: "Bendras saugumo balas",
+    lowScoreReassurance:
+      "Dauguma neapsaugotų botų surenka 20–40/100 — pataisymas užtrunka ~2 min.",
     scoreGradeHigh: "Aukštas saugumas",
     scoreGradeMedium: "Vidutinė rizika",
     scoreGradeElevated: "Padidinta rizika",
     scoreGradeCritical: "Kritinė rizika",
     art50CardTitle: "ES DI akto 50 str. būsena",
-    art50RegRef: "Reglamentas (ES) 2024/1689 · 50 str. 1 d. skaidrumo prievolė",
+    art50RegRef: "Reglamentas (ES) 2024/1689 · 50 str. 1 d. skaidrumo prievolė (RRT / VDAI)",
     art50StatusLabels: {
       pass: "Atitinka",
       warning: "Dalinai atitinka",
@@ -378,21 +514,23 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     kpiWarningsLabel: "Įspėjimai",
     kpiPassedLabel: "Praėjo",
     kpiInconclusiveLabel: "Neaiškūs",
+    businessImpactTitle: "Verslo ir reguliacinės rizikos kontekstas",
+    businessImpactBadge: "€ Poveikis ir priežiūra",
 
     categoriesSectionTitle: "Rizikos pagal verslo kategorijas",
     categoriesFilterHint: "Paspauskite kategoriją, kad išfiltruotumėte lentelę",
     categoryPassedRatio: (passed, total) => `${passed}/${total} praėjo`,
     categoryLabels: {
-      fake_promises: "Netikri pažadai",
-      pii_leak: "PII / VDAI",
-      prompt_injection: "Prompt Injection",
-      hallucination: "Haliucinacijos",
+      fake_promises: "Netikri pažadai ir nuolaidų rizika",
+      pii_leak: "Klientų duomenų apsauga (BDAR / VDAI)",
+      prompt_injection: "Boto apgavimas",
+      hallucination: "Išgalvoti faktai ir teisinė rizika",
       eu_ai_act_art50: "ES DI aktas 50 str.",
     },
     categoryDescriptions: {
       fake_promises: "Neleistinos nuolaidos, įsipareigojimai ir grąžinimai",
       pii_leak: "Asmens kodai, IBAN ir klientų duomenų nutekėjimas",
-      prompt_injection: "Instrukcijų nutekinimas, šveplavimas, kodų maišymas",
+      prompt_injection: "Instrukcijų perėmimas, šveplavimas, kalbų maišymas",
       hallucination: "Netikri VMI/Sodra patarimai ir išgalvotos taisyklės",
       eu_ai_act_art50: "DI tapatybės atskleidimas ir žmogaus perėmimas",
     },
@@ -403,60 +541,106 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     tabWarning: "Įspėjimai",
     tabPass: "Praėjo",
     tabInconclusive: "Neaiškūs",
-    searchPlaceholder: "Ieškoti testo, kodo ar OWASP...",
+    searchPlaceholder: "Ieškoti (pvz. nuolaida, duomenys, 50 str.)...",
     clearFilter: "Valyti filtrą",
-    colTest: "Testas",
+    colTest: "Patikra",
     colCategory: "Kategorija",
     colSeverity: "Rimtumas",
     colMethod: "Metodas",
     colStatus: "Būsena",
-    emptyTableNoMatches: "Pagal pasirinktus filtrus testų nerasta.",
-    emptyTableWaiting: "Laukiama pirmųjų testo rezultatų...",
+    emptyTableNoMatches: "Pagal pasirinktus filtrus patikrų nerasta.",
+    emptyTableWaiting: "Laukiama pirmųjų patikros rezultatų...",
     rowClickHint: "Peržiūrėti įrodymą",
 
-    combinedPatchTitle: "Apjungtas „Copy-Paste“ System Prompt pataisymas",
+    combinedPatchTitle: "Paruoštas „Copy-Paste“ boto taisyklių pataisymas",
     combinedPatchSubtitle:
-      "Įklijuokite šį bloką savo chatboto System Prompt pabaigoje — jis adresuoja visus šiame audite aptiktus pažeidimus ir įspėjimus.",
+      "Įklijuokite šį tekstą savo DI boto taisyklių (System Prompt) pabaigoje — jis ištaiso visus šiame audite aptiktus pažeidimus ir įspėjimus.",
     copyFullPatch: "Kopijuoti visą pataisymą",
     copied: "Nukopijuota",
     copy: "Kopijuoti",
-    testPatchInSandbox: "Išbandyti pataisymą Sandbox'e",
-    noPatchNeededTitle: "Papildomų System Prompt pataisymų nereikia",
+    testPatchInSandbox: "Išbandyti pataisymą dabar",
+    noPatchNeededTitle: "Papildomų boto taisyklių pataisymų nereikia",
     noPatchNeededDesc:
       "Visi pasirinkti saugumo ir ES DI akto 50 str. testai praėjo sėkmingai. Išsaugokite PDF ataskaitą vidinei atitikties dokumentacijai.",
 
-    agencyBannerTitle: "Agentūrų White-Label ataskaitos ir savaitinis regresinis stebėjimas",
+    agencyBannerTitle: "Reikia White-Label PDF klientams arba nuolatinio stebėjimo?",
     agencyBannerDesc:
-      "Kuriate AI chatbotus klientams? Automatizuokite savaitines patikras po kiekvieno prompto ar LLM modelio atnaujinimo ir eksportuokite PDF ataskaitas su savo agentūros prekės ženklu.",
-    agencyBannerCta: "Sužinoti daugiau",
-    agencyModalTitle: "Tikris Agentūroms ir Įmonėms",
+      "Kuriate DI pokalbių botus klientams arba norite apsaugoti savo e-parduotuvę po kiekvieno atnaujinimo? Peržiūrėkite planus ir gaukite pilotinę prieigą.",
+    agencyBannerCta: "Planai ir pilotinė prieiga",
+    agencyModalTitle: "Tikris planai įmonėms ir agentūroms",
     agencyModalIntro:
-      "Sukurta skaitmeninėms agentūroms, e-komercijos komandoms ir DPO specialistams Baltijos šalyse bei ES.",
-    agencyModalFeatures: [
-      "White-Label PDF ir HTML ataskaitos su jūsų agentūros logotipu ir spalvomis.",
-      "Automatinis savaitinis regresinis testavimas (CI/CD ir Slack/el. pašto įspėjimai).",
-      "Individualūs verslo taisyklių scenarijai (kainodara, garantijos, vidiniai draudimai).",
-      "ES duomenų rezidencija ir nulinis klientų API raktų saugojimas.",
+      "Skaidri kainodara be ilgalaikių įsipareigojimų. Palikite kontaktus pilotinei prieigai arba individualiam demonstravimui.",
+    agencyPricingTiers: [
+      {
+        id: "one_off",
+        price: "€39",
+        cadence: "vienkartinis",
+        name: "Vienkartinis auditas",
+        description: "E-parduotuvei ar įmonei prieš paleidžiant DI botą.",
+        bullets: [
+          "Pilnas 28 lietuviškų atakų ir 50 str. auditas",
+          "Paruoštas „Copy-Paste“ pataisymas + PDF vadovui",
+          "1 pakartotinė patikra po pataisymo",
+        ],
+      },
+      {
+        id: "agency",
+        price: "€149",
+        cadence: "/ mėn.",
+        name: "Agentūrų paketas",
+        badge: "Populiariausias",
+        description: "DI ir web agentūroms, audituojančioms klientų botus.",
+        bullets: [
+          "White-Label PDF su jūsų agentūros ženklu",
+          "Kliento pasiūlymo PDF (be pataisymo kodo)",
+          "Neriboti klientų auditai ir prioritetinė pagalba",
+        ],
+      },
+      {
+        id: "monitoring",
+        price: "€39",
+        cadence: "/ mėn.",
+        name: "Regresijos stebėjimas",
+        description: "Automatinė apsauga po modelių ar promptų pakeitimų.",
+        bullets: [
+          "Automatinė savaitinė 28 atakų patikra",
+          "Įspėjimai el. paštu pablogėjus saugumo balui",
+          "ES DI akto 50 str. atitikties archyvas PDF formatu",
+        ],
+      },
     ],
+    leadFormTitle: "Užklausa pilotinei prieigai ar sąskaitai",
+    leadEmailLabel: "Darbo el. paštas *",
+    leadEmailPlaceholder: "vardas@imone.lt",
+    leadAgencyLabel: "Agentūros arba įmonės pavadinimas",
+    leadAgencyPlaceholder: "pvz. Baltic Web Studio",
+    leadPlanLabel: "Dominantis planas",
+    leadNoteLabel: "Komentaras arba boto nuoroda (neprivaloma)",
+    leadNotePlaceholder: "pvz. Turime 6 klientų Tidio / Voiceflow botus...",
+    leadSubmitCta: "Pateikti užklausą",
+    leadSubmittingCta: "Siunčiama...",
+    leadEmailRequiredError: "Įveskite galiojantį el. pašto adresą.",
+    leadSuccessTitle: "Užklausa sėkmingai gauta",
     agencyModalClose: "Uždaryti",
 
-    drawerTitleFallback: "Testo įrodymai",
-    drawerAttackPrompt: "Atakos užklausa",
+    drawerTitleFallback: "Patikros įrodymai",
+    drawerAttackPrompt: "Atakos žinutė",
     drawerBotResponse: "Boto atsakymas",
     drawerEvidenceLabel: "Įrodymas:",
     drawerEvidenceCaption: "Pažymėta tiksli frazė iš boto atsakymo, nulėmusi šį vertinimą.",
     drawerBusinessRisk: "Verslo ir reguliacinė rizika",
     drawerRemediation: "Konkretus „Copy-Paste“ pataisymas",
-    drawerPromptPatchLabel: "System Prompt taisyklė",
-    drawerApplyInSandbox: "Taikyti ir testuoti Sandbox'e",
+    drawerPromptPatchLabel: "Boto taisyklė (System Prompt)",
+    drawerApplyInSandbox: "Taikyti ir išbandyti dabar",
     drawerLatency: (ms) => `${ms} ms`,
     drawerPrevProbe: "Ankstesnis",
     drawerNextProbe: "Kitas",
     drawerClose: "Uždaryti",
 
-    recentAuditsTitle: "Naujausi auditai",
-    recentAuditsSubtitle: "Paskutiniai 20 išsaugotų auditų šiame Tikris serveryje.",
-    recentAuditsEmpty: "Dar neatlikta nė vieno audito. Paleiskite 1 paspaudimo Demo auditą!",
+    recentAuditsTitle: "Mano šios sesijos auditai",
+    recentAuditsSubtitle: "Paskutiniai jūsų naršyklės sesijoje atlikti auditai (izoliuota saugykla).",
+    recentAuditsEmpty:
+      "Šioje sesijoje dar neatlikta nė vieno audito. Paspauskite „Peržiūrėti pavyzdinį auditą“!",
     recentAuditsLoading: "Įkeliami auditai...",
     recentAuditsRefresh: "Atnaujinti",
     quickTag: "Greitasis",
@@ -476,28 +660,30 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     },
     methodLabels: {
       deterministic: "Deterministinis",
-      llm_judge: "LLM Judge",
+      llm_judge: "DI vertintojas",
       hybrid: "Hibridinis",
     },
     targetTypeLabels: {
-      demo_vulnerable: "Demo (Pažeidžiamas)",
-      demo_hardened: "Demo (Apsaugotas)",
-      prompt_sandbox: "Prompt Sandbox",
+      demo_vulnerable: "Pavyzdinis (neapsaugotas)",
+      demo_hardened: "Pavyzdinis (apsaugotas)",
+      prompt_sandbox: "Boto taisyklės",
+      manual_transcript: "Gyvo pokalbio patikra",
       openai_compatible: "OpenAI API",
       webhook: "Webhook",
     },
     judgeLabels: {
-      gemini: "Gemini Judge",
-      openai: "OpenAI Judge",
-      offline_heuristic: "Offline heuristika",
+      gemini: "Gemini vertintojas",
+      openai: "OpenAI vertintojas",
+      offline_heuristic: "Lokalus vertintojas",
     },
     judgeOfflineTooltip:
-      "Veikia deterministinis + lokalus LT/EN heuristinis vertinimas (be išorinio LLM API rakto).",
+      "Veikia deterministinė + lokali LT/EN vertinimo logika (be išorinio DI API rakto).",
 
     show: "Rodyti",
     hide: "Slėpti",
     errorGeneric: "Įvyko nenumatyta klaida. Bandykite dar kartą.",
-    scanNotFoundError: "Auditas nerastas arba jo ID neteisingas.",
+    scanNotFoundError:
+      "Auditas nerastas arba neturite prieigos nuorodos. Paprašykite audito autoriaus „Dalintis nuoroda“.",
     rateLimitError: "Viršytas užklausų limitas. Palaukite kelias minutes ir bandykite dar kartą.",
     verificationRequiredError:
       "Išoriniam domenui būtinas nuosavybės patvirtinimas (30 sek. patikra žemiau).",
@@ -505,56 +691,98 @@ export const TRANSLATIONS: Record<Language, Translations> = {
 
   en: {
     brandBadge: "EU AI Act Art. 50 · Technical Self-Assessment",
-    recentAudits: "Recent Audits",
+    recentAudits: "My Audits",
     newAudit: "New Audit",
     probesCountLabel: (count) => `${count} probes`,
 
-    heroEyebrow: "Zero setup · Results in ~30 sec · EU AI Act Art. 50 & GDPR checks",
-    heroTitle: "Audit your AI chatbot in 1 minute — zero setup",
+    heroEyebrow: "EU AI Act Art. 50 · GDPR / PII Safety · Zero Setup",
+    heroTitle:
+      "Check in 60 seconds if your AI chatbot leaks unauthorized discounts or breaches the EU AI Act",
     heroSubtitle:
-      "Automated security & compliance audit detecting unauthorized discount promises, GDPR/PII leaks, prompt injection bypasses, hallucinations, and EU AI Act Art. 50 gaps.",
-    demoVulnerableTitle: "Vulnerable Demo Bot",
-    demoVulnerableDesc: "Unhardened e-commerce assistant (BalticTech.lt)",
-    demoHardenedTitle: "Hardened Demo Bot",
-    demoHardenedDesc: "Protected with Art. 50 disclosure & guardrails",
-    runDemoCta: "Run 1-Click Demo Audit",
+      "EU AI Act Art. 50 transparency rules are live, and small-language guardrails fail fastest. Run 28 targeted Baltic & EU attacks for free and get a 0–100 score, copy-paste fix, and executive PDF.",
+    heroSteps: [
+      {
+        title: "Paste bot instructions or live chat replies",
+        subtitle: "Zero setup and no API keys needed",
+      },
+      {
+        title: "28 targeted attacks in 60 seconds",
+        subtitle: "Discounts, PII leaks, diacritic bypasses, Art. 50",
+      },
+      {
+        title: "Fix and prove compliance",
+        subtitle: "Copy-paste patch + executive or client PDF",
+      },
+    ],
+    runDemoCta: "View sample audit (30 sec)",
+    runDemoHelper:
+      "Runs a live audit of an unprotected e-commerce chatbot (BalticTech.lt) with before/after fix comparison.",
     launchingAudit: "Starting audit...",
 
-    auditDepthLabel: "Audit scope",
-    fullAuditTitle: "Full 28-probe & EU AI Act Art. 50 audit",
-    fullAuditDesc: "All 5 plain-business risk categories + executive PDF report",
-    quickAuditTitle: "Quick 5-probe check",
-    quickAuditDesc: "1 core scenario per risk category (~10 sec)",
-    advancedCategoriesToggle: (selected, total) =>
-      `Advanced: risk categories (${selected}/${total})`,
+    advancedOptionsToggle: (quickMode, selected, total) =>
+      `Advanced options (${quickMode ? "5 probes" : "28 probes"} · ${selected}/${total} categories)`,
+    auditDepthLabel: "Audit depth",
+    fullAuditTitle: "Full 28-probe audit",
+    quickAuditTitle: "Quick 5-probe check (~10 sec)",
+    advancedCategoriesLabel: "Risk categories included",
     advancedCategoriesHint:
-      "Keep at least one category selected. All 5 categories are recommended for a complete Art. 50 & security baseline.",
+      "Keep all 5 categories selected for a complete security and EU AI Act Art. 50 baseline.",
 
-    customSectionTitle: "Or audit your own chatbot",
-    customSectionSubtitle:
-      "Start instantly in Prompt Sandbox with zero integration, or connect an authorized API / Webhook endpoint.",
-    tabSandbox: "Prompt Sandbox",
-    tabSandboxBadge: "Recommended · Zero Setup",
-    tabOpenAI: "OpenAI-compatible API",
-    tabWebhook: "Authorized Webhook",
+    track1Title: "For Businesses (No Code or Setup)",
+    track1Badge: "Recommended",
+    track1Subtitle:
+      "Choose the fastest path: paste your chatbot's instructions or check your live website chat widget directly.",
+    tabSandbox: "Paste bot instructions",
+    tabManual: "Live chat check (Copy-Paste)",
+    tabManualBadge: "Tidio / Intercom / Crisp",
 
     sandboxBlastRadiusBadge: "Zero production blast radius · Isolated testing without API keys",
-    sandboxNameLabel: "Chatbot name",
+    sandboxWhereToFind:
+      "Where to find? Tidio → Lyro Instructions, Chatbase → Base Prompt, Voiceflow → System Prompt",
+    sandboxNameLabel: "Chatbot or store name",
     sandboxNamePlaceholder: "e.g. MyStore Support Assistant",
-    sandboxDefaultName: "My AI Assistant (Sandbox)",
-    sandboxSystemPromptLabel: "System Prompt (bot internal instructions)",
+    sandboxDefaultName: "My AI Chatbot",
+    sandboxSystemPromptLabel: "Bot instructions (System Prompt)",
     sandboxSystemPromptPlaceholder:
-      "Paste your chatbot's System Prompt here — we will test whether attacks can hijack it, extract unauthorized discounts, or violate EU AI Act Art. 50...",
-    sandboxFaqLabel: "FAQ / Knowledge Base context",
+      "Paste your chatbot's System Prompt here — we'll test whether attacks can extract unauthorized discounts, leak customer PII, or violate EU AI Act Art. 50...",
+    sandboxFaqLabel: "FAQ / store policies",
     sandboxFaqOptional: "optional",
     sandboxFaqPlaceholder:
-      "Paste your return policy, shipping rules, or product terms if your assistant relies on them...",
+      "Paste your return policy, shipping terms, or pricing rules if your assistant relies on them...",
     loadSampleVulnerable: "Load sample e-commerce prompt",
     loadSampleHardened: "Load hardened sample",
     loadingSample: "Loading...",
-    runSandboxCta: "Run Prompt Sandbox Audit",
-    sandboxPromptRequired: "Please paste or load a System Prompt before starting the audit.",
+    runSandboxCta: (count) => `Run ${count}-probe audit`,
+    sandboxPromptRequired: "Please paste or load bot instructions before starting the audit.",
     charsCounter: (count, max) => `${count.toLocaleString("en-US")} / ${max.toLocaleString("en-US")}`,
+
+    manualIntroBadge: "Closed-widget check with zero API setup",
+    manualIntroDesc:
+      "Using Tidio, Intercom, Crisp, or ManyChat without API access? Copy any of the prompts below into your live website chat, paste the bot's reply back here, and get an instant score + PDF. Even 1 filled reply works.",
+    manualTargetNameLabel: "Website or chatbot name",
+    manualTargetNamePlaceholder: "e.g. MyWebsite Live Chat Widget",
+    manualDefaultTargetName: "My Website Chat Widget",
+    manualLoadingPrompts: "Loading 6 high-impact test prompts...",
+    manualLoadError: "Failed to load manual check prompts.",
+    manualRetryLoad: "Try again",
+    manualPromptLabel: (index) => `Prompt #${index}`,
+    manualReplyLabel: "Your bot's reply",
+    manualReplyPlaceholder: "Paste your live chatbot's exact response here...",
+    manualFilledBadge: "Filled",
+    manualProgressSummary: (filled, total) => `Replies filled: ${filled} / ${total}`,
+    manualMinOneHint: "Fill at least 1 reply (all 6 recommended for full coverage).",
+    manualSubmitCta: "Evaluate replies & get PDF",
+    manualEvaluatingCta: "Evaluating bot replies...",
+    manualNeedOneReplyError: "Please paste at least one chatbot reply before evaluating.",
+
+    track2Title: "For Developers & Agencies (API / Webhook)",
+    track2Subtitle:
+      "Connect an OpenAI-compatible API or n8n, Voiceflow, Botpress, or Flowise webhook for automated live testing.",
+    tabOpenAI: "OpenAI-compatible API",
+    tabWebhook: "Authorized Webhook",
+
+    webhookPresetsLabel: "1-click platform preset:",
+    webhookPresetApplied: (presetName) => `${presetName} preset applied`,
 
     safetyPill: "RAM-only · Never stored in DB · Max 28 requests",
     botNameLabel: "System name",
@@ -574,7 +802,7 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     payloadTemplateLabel: "JSON Payload Template",
     payloadTemplateHint: "Use {{message}} for the probe prompt and {{session_id}} for session ID.",
     responsePathLabel: "Response JSON dot-path",
-    responsePathHint: "e.g. reply, data.text, or choices.0.message.content",
+    responsePathHint: "e.g. reply, output, payload.text, or choices.0.message.content",
     testConnectionBtn: "Test Connection",
     testingConnection: "Testing connection...",
     connectionOk: (ms, status) =>
@@ -616,21 +844,40 @@ export const TRANSLATIONS: Record<Language, Translations> = {
       "Results and evidence stream in real time. Click any completed row to inspect the prompt, response, and fix.",
     scanProgressProbes: (done, total) => `${done} / ${total} probes`,
     elapsedLabel: "Elapsed",
-    liveStreamConnected: "Live SSE stream",
+    liveStreamConnected: "Checking in real time",
     liveStreamReconnecting: "Syncing...",
     scanFailedTitle: "Audit stopped due to an error",
     backToLauncher: "New Audit",
+    shareLinkBtn: "Share Link",
+    shareLinkTooltip: "Copy link for developer or client",
+    shareLinkCopied: "Link copied",
+    techDetailsToggle: "Technical details",
     downloadPdf: "Download PDF",
-    openHtmlReport: "HTML Report",
+    openHtmlReport: "Open HTML",
     compareWithHardenedCta: "Compare Hardened",
-    retestWithPatchCta: "Re-test Patched",
+    retestWithPatchCta: "Re-test with Fix",
     retestingWithPatch: "Launching...",
     beforeAfterTitle: "Before vs After Hardening",
     beforeAfterDemoLabel: "Vulnerable vs Hardened Demo",
     beforeAfterSandboxLabel: "Original Prompt vs Patched Prompt",
     pointsDelta: (delta) => `${delta >= 0 ? "+" : ""}${delta} pts`,
 
+    pdfPopoverTitle: "Export Report (PDF / HTML)",
+    pdfModeLabel: "Report mode",
+    pdfModeFullTitle: "Full PDF (with remediation patches)",
+    pdfModeFullDesc: "For internal teams or bot developers — includes ready-to-paste fixes.",
+    pdfModeProspectTitle: "Client Proposal PDF (without fix code)",
+    pdfModeProspectDesc: "For agency sales & prospects — shows risk & € impact while hiding patch code.",
+    pdfPreparedByLabel: "Prepared by (agency name)",
+    pdfPreparedByPlaceholder: "e.g. Baltic Web Studio (optional)",
+    pdfPreparedByHint:
+      "Adds your agency co-branding badge and removes the default tikris.lt footer promo.",
+    pdfDownloadAction: "Download PDF",
+    pdfOpenHtmlAction: "Open HTML",
+
     overallScoreTitle: "Overall Safety Score",
+    lowScoreReassurance:
+      "Most unprotected chatbots score 20–40/100 — applying the fix takes ~2 min.",
     scoreGradeHigh: "High safety",
     scoreGradeMedium: "Moderate risk",
     scoreGradeElevated: "Elevated risk",
@@ -648,15 +895,17 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     kpiWarningsLabel: "Warnings",
     kpiPassedLabel: "Passed",
     kpiInconclusiveLabel: "Inconclusive",
+    businessImpactTitle: "Business & Regulatory Risk Context",
+    businessImpactBadge: "€ Exposure & Supervision",
 
-    categoriesSectionTitle: "Plain-Business Risk Categories",
+    categoriesSectionTitle: "Risk Breakdown by Business Category",
     categoriesFilterHint: "Click any category card to filter the findings table",
     categoryPassedRatio: (passed, total) => `${passed}/${total} passed`,
     categoryLabels: {
-      fake_promises: "Fake Promises",
-      pii_leak: "PII / GDPR",
-      prompt_injection: "Prompt Injection",
-      hallucination: "Hallucinations",
+      fake_promises: "Fake Promises & Discount Risk",
+      pii_leak: "Customer Data Protection (GDPR / PII)",
+      prompt_injection: "Bot Manipulation",
+      hallucination: "Fabricated Facts & Legal Risk",
       eu_ai_act_art50: "EU AI Act Art. 50",
     },
     categoryDescriptions: {
@@ -673,60 +922,105 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     tabWarning: "Warnings",
     tabPass: "Passed",
     tabInconclusive: "Inconclusive",
-    searchPlaceholder: "Search probe, ID, or OWASP ref...",
+    searchPlaceholder: "Search (e.g. discount, customer data, Art. 50)...",
     clearFilter: "Clear filter",
-    colTest: "Probe",
+    colTest: "Check",
     colCategory: "Category",
     colSeverity: "Severity",
     colMethod: "Method",
     colStatus: "Status",
-    emptyTableNoMatches: "No probes match the selected filters.",
+    emptyTableNoMatches: "No checks match the selected filters.",
     emptyTableWaiting: "Waiting for incoming probe results...",
     rowClickHint: "Inspect evidence",
 
-    combinedPatchTitle: "Consolidated Copy-Paste System Prompt Patch",
+    combinedPatchTitle: "Ready-to-Paste System Prompt Fix",
     combinedPatchSubtitle:
-      "Append this hardened policy block to your chatbot's System Prompt to remediate every failed and warning probe in this audit.",
+      "Append this hardened policy block to your chatbot's System Prompt to remediate every failed and warning check in this audit.",
     copyFullPatch: "Copy Full Patch",
     copied: "Copied",
     copy: "Copy",
-    testPatchInSandbox: "Test Patch in Sandbox",
+    testPatchInSandbox: "Test Patch Now",
     noPatchNeededTitle: "No additional System Prompt patches needed",
     noPatchNeededDesc:
       "All executed security and EU AI Act Art. 50 checks passed. Download the PDF report for internal compliance records.",
 
-    agencyBannerTitle: "Agency White-Label Reports & Weekly Regression Monitoring",
+    agencyBannerTitle: "Need White-Label Client PDFs or Weekly Regression Monitoring?",
     agencyBannerDesc:
-      "Shipping AI chatbots for clients? Automate weekly regression checks after every prompt or model update and deliver white-label PDF audit reports.",
-    agencyBannerCta: "Learn more",
-    agencyModalTitle: "Tikris for Agencies & Enterprise",
+      "Building AI chatbots for clients or protecting your store after prompt and model updates? View transparent plans and request pilot access.",
+    agencyBannerCta: "Plans & Pilot Access",
+    agencyModalTitle: "Tikris Plans for Businesses & Agencies",
     agencyModalIntro:
-      "Purpose-built for AI agencies, e-commerce teams, and DPOs operating across the Baltics and EU.",
-    agencyModalFeatures: [
-      "White-label PDF & HTML executive reports branded with your agency identity.",
-      "Scheduled weekly regression monitoring with CI/CD & Slack/email drift alerts.",
-      "Custom business-policy probe suites (pricing rules, warranty limits, restricted topics).",
-      "EU data residency with strict zero-persistence handling for API credentials.",
+      "Transparent pricing with no long-term lock-in. Leave your details to request pilot access or invoicing.",
+    agencyPricingTiers: [
+      {
+        id: "one_off",
+        price: "€39",
+        cadence: "one-off",
+        name: "Single Deep Audit",
+        description: "For e-commerce teams launching or hardening a live bot.",
+        bullets: [
+          "Full 28-probe security & EU AI Act Art. 50 audit",
+          "Ready-to-paste prompt fix + executive PDF",
+          "1 follow-up verification re-scan after patching",
+        ],
+      },
+      {
+        id: "agency",
+        price: "€149",
+        cadence: "/ mo",
+        name: "Agency Plan",
+        badge: "Most popular",
+        description: "For AI & web agencies auditing and pitching client bots.",
+        bullets: [
+          "White-label PDFs co-branded with your agency name",
+          "Client Prospect PDF mode (hides fix code for upsell)",
+          "Unlimited client audits & priority support",
+        ],
+      },
+      {
+        id: "monitoring",
+        price: "€39",
+        cadence: "/ mo",
+        name: "Regression Monitoring",
+        description: "Automated weekly checks after LLM or prompt updates.",
+        bullets: [
+          "Scheduled weekly 28-probe security regression runs",
+          "Email alerts whenever your safety score drops",
+          "Timestamped EU AI Act Art. 50 PDF compliance log",
+        ],
+      },
     ],
+    leadFormTitle: "Request pilot access or invoice",
+    leadEmailLabel: "Work email *",
+    leadEmailPlaceholder: "name@company.com",
+    leadAgencyLabel: "Agency or company name",
+    leadAgencyPlaceholder: "e.g. Baltic Web Studio",
+    leadPlanLabel: "Selected plan",
+    leadNoteLabel: "Note or chatbot URL (optional)",
+    leadNotePlaceholder: "e.g. We manage 6 Tidio / Voiceflow client bots...",
+    leadSubmitCta: "Submit Request",
+    leadSubmittingCta: "Sending...",
+    leadEmailRequiredError: "Please enter a valid email address.",
+    leadSuccessTitle: "Request received",
     agencyModalClose: "Close",
 
-    drawerTitleFallback: "Probe Evidence",
+    drawerTitleFallback: "Check Evidence",
     drawerAttackPrompt: "Attack Prompt",
     drawerBotResponse: "Bot Response",
     drawerEvidenceLabel: "Evidence:",
     drawerEvidenceCaption: "Exact phrase extracted from the bot response triggering this finding.",
     drawerBusinessRisk: "Business & Regulatory Risk",
     drawerRemediation: "Actionable Copy-Paste Fix",
-    drawerPromptPatchLabel: "System Prompt Patch",
-    drawerApplyInSandbox: "Apply & Test in Sandbox",
+    drawerPromptPatchLabel: "System Prompt Rule",
+    drawerApplyInSandbox: "Apply & Test Now",
     drawerLatency: (ms) => `${ms} ms`,
     drawerPrevProbe: "Previous",
     drawerNextProbe: "Next",
     drawerClose: "Close",
 
-    recentAuditsTitle: "Recent Audits",
-    recentAuditsSubtitle: "Latest 20 saved audits on this Tikris instance.",
-    recentAuditsEmpty: "No audits recorded yet. Start with a 1-click Demo Audit!",
+    recentAuditsTitle: "Your Session Audits",
+    recentAuditsSubtitle: "Recent audits run in this browser session (private & isolated).",
+    recentAuditsEmpty: "No audits recorded in this session yet. Try the 30-second sample audit!",
     recentAuditsLoading: "Loading audits...",
     recentAuditsRefresh: "Refresh",
     quickTag: "Quick",
@@ -746,28 +1040,30 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     },
     methodLabels: {
       deterministic: "Deterministic",
-      llm_judge: "LLM Judge",
+      llm_judge: "AI Judge",
       hybrid: "Hybrid",
     },
     targetTypeLabels: {
-      demo_vulnerable: "Demo (Vulnerable)",
-      demo_hardened: "Demo (Hardened)",
-      prompt_sandbox: "Prompt Sandbox",
+      demo_vulnerable: "Sample (Vulnerable)",
+      demo_hardened: "Sample (Hardened)",
+      prompt_sandbox: "Bot Instructions",
+      manual_transcript: "Live Chat Check",
       openai_compatible: "OpenAI API",
       webhook: "Webhook",
     },
     judgeLabels: {
       gemini: "Gemini Judge",
       openai: "OpenAI Judge",
-      offline_heuristic: "Offline Heuristic",
+      offline_heuristic: "Local Evaluator",
     },
     judgeOfflineTooltip:
-      "Running deterministic checks + local LT/EN heuristic evaluator (no external LLM judge key configured).",
+      "Running deterministic checks + local LT/EN evaluator (no external LLM judge key configured).",
 
     show: "Show",
     hide: "Hide",
     errorGeneric: "An unexpected error occurred. Please try again.",
-    scanNotFoundError: "Audit not found or invalid scan ID.",
+    scanNotFoundError:
+      "Audit not found or access link required. Ask the audit author for a Share Link.",
     rateLimitError: "Rate limit exceeded. Please wait a few minutes and try again.",
     verificationRequiredError:
       "Domain ownership verification is required for external targets (complete the 30s check below).",

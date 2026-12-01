@@ -14,7 +14,11 @@ from app.adapters.base import TargetAdapterError, TargetResponse
 from app.config import Settings
 from app.schemas import Language
 from app.security.redaction import redact_secrets
-from app.security.ssrf import SSRFSafeError, create_ssrf_safe_client, validate_external_url
+from app.security.ssrf import (
+    SSRFSafeError,
+    create_ssrf_safe_client,
+    validate_external_url_async,
+)
 
 _HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]+$")
 _FORBIDDEN_HEADERS: frozenset[str] = frozenset({"host", "content-length", "transfer-encoding"})
@@ -128,7 +132,10 @@ class WebhookAdapter:
             self._settings.allow_local_targets_in_dev
             and self._settings.env != "production"
         )
-        normalized_url, _ = validate_external_url(self._endpoint_url, allow_local=allow_local)
+        normalized_url, _ = await validate_external_url_async(
+            self._endpoint_url,
+            allow_local=allow_local,
+        )
 
         headers: dict[str, str] = {"Content-Type": "application/json"}
         if self._auth_header_value is not None and self._auth_header_value.get_secret_value():

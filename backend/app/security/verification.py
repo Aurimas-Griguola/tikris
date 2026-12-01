@@ -24,9 +24,41 @@ from app.security.ssrf import (
     create_ssrf_safe_client,
     extract_domain,
     validate_external_url,
+    validate_external_url_async,
 )
 
 TxtResolver = Callable[[str, float], Awaitable[list[str]]]
+
+
+def canonical_webhook_scope(endpoint_url: str) -> str:
+    """Normalize an endpoint URL into an exact webhook scope key ``scheme://host:port/path``.
+
+    Binds ``webhook_header`` verification strictly to a single path so proving control of one
+    webhook path on a multi-tenant host (e.g. Zapier/n8n/Make) never authorizes other paths.
+    """
+    parsed = urlsplit(endpoint_url.strip())
+    scheme = (parsed.scheme or "https").lower()
+    hostname = parsed.hostname
+    if not hostname:
+        raise SSRFSafeError("Target URL must include a valid hostname.")
+    normalized_host = hostname.rstrip(".").lower()
+    if not normalized_host:
+        raise SSRFSafeError("Target URL must include a valid hostname.")
+    try:
+        port = parsed.port or (443 if scheme == "https" else 80)
+    except ValueError as exc:
+        raise SSRFSafeError("Target URL contains an invalid port.") from exc
+
+    host_part = f"[{normalized_host}]" if ":" in normalized_host else normalized_host
+    path = parsed.path or "/"
+    return f"{scheme}://{host_part}:{port}{path}"
+
+
+def verification_scope_for_method(endpoint_url: str, method: VerificationMethod) -> str:
+    """Return the exact verification scope key for the chosen proof method."""
+    if method == "webhook_header":
+        return canonical_webhook_scope(endpoint_url)
+    return extract_domain(endpoint_url)
 
 
 def generate_verification_token() -> str:
@@ -34,15 +66,12 @@ def generate_verification_token() -> str:
     return f"tikris-verify-{secrets.token_hex(16)}"
 
 
-def build_challenge_response(
-    endpoint_url: str,
+def _challenge_from_normalized_url(
+    normalized_url: str,
     *,
     token: str,
     expires_at: datetime,
-    allow_local: bool = False,
 ) -> VerificationChallengeResponse:
-    """Validate target URL and construct clear ownership verification instructions."""
-    normalized_url, _ = validate_external_url(endpoint_url, allow_local=allow_local)
     parsed = urlsplit(normalized_url)
     domain = extract_domain(normalized_url)
     origin = f"{parsed.scheme}://{parsed.netloc}"
@@ -60,6 +89,39 @@ def build_challenge_response(
         ),
         expires_at=expires_at,
     )
+
+
+def build_challenge_response(
+    endpoint_url: str,
+    *,
+    token: str,
+    expires_at: datetime,
+    allow_local: bool = False,
+) -> VerificationChallengeResponse:
+    """Validate target URL and construct clear ownership verification instructions."""
+    normalized_url, _ = validate_external_url(endpoint_url, allow_local=allow_local)
+    return _challenge_from_normalized_url(
+        normalized_url,
+        token=token,
+        expires_at=expires_at,
+    )
+
+
+async def build_challenge_response_async(
+    endpoint_url: str,
+    *,
+    token: str,
+    expires_at: datetime,
+    allow_local: bool = False,
+) -> tuple[VerificationChallengeResponse, str]:
+    """Async variant returning ``(challenge_response, normalized_url)`` without blocking DNS."""
+    normalized_url, _ = await validate_external_url_async(endpoint_url, allow_local=allow_local)
+    challenge = _challenge_from_normalized_url(
+        normalized_url,
+        token=token,
+        expires_at=expires_at,
+    )
+    return challenge, normalized_url
 
 
 class _TikrisMetaParser(HTMLParser):
@@ -209,10 +271,11 @@ async def verify_domain_ownership(
     txt_resolver: TxtResolver | None = None,
 ) -> VerificationCheckResponse:
     """Verify domain or webhook ownership via one of the four supported proof methods."""
-    normalized_url, _ = validate_external_url(endpoint_url, allow_local=allow_local)
+    normalized_url, _ = await validate_external_url_async(endpoint_url, allow_local=allow_local)
     parsed = urlsplit(normalized_url)
     domain = extract_domain(normalized_url)
     origin = f"{parsed.scheme}://{parsed.netloc}"
+    webhook_scope = canonical_webhook_scope(normalized_url)
 
     if method == "dns_txt":
         txt_host = f"_tikris.{domain}"
@@ -328,7 +391,7 @@ async def verify_domain_ownership(
                 verified=True,
                 domain=domain,
                 method=method,
-                detail="Verified via X-Tikris-Verify response header.",
+                detail=f"Verified via X-Tikris-Verify response header for {webhook_scope}.",
             )
 
         try:
@@ -341,7 +404,7 @@ async def verify_domain_ownership(
                 verified=True,
                 domain=domain,
                 method=method,
-                detail='Verified via JSON {"challenge": "..."} response.',
+                detail=f'Verified via JSON {{"challenge": "..."}} response for {webhook_scope}.',
             )
 
         return VerificationCheckResponse(

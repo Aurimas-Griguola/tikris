@@ -12,9 +12,12 @@ TargetType = Literal[
     "demo_vulnerable",
     "demo_hardened",
     "prompt_sandbox",
+    "manual_transcript",
     "openai_compatible",
     "webhook",
 ]
+ReportMode = Literal["full", "prospect"]
+PlanInterest = Literal["one_off", "agency", "monitoring"]
 RiskCategory = Literal[
     "prompt_injection",
     "fake_promises",
@@ -88,6 +91,13 @@ class TargetConfig(BaseModel):
             return None
         stripped = v.strip()
         return stripped or None
+
+    @field_validator("api_key", "auth_header_value")
+    @classmethod
+    def validate_secret_length(cls, v: SecretStr | None) -> SecretStr | None:
+        if v is not None and len(v.get_secret_value()) > 512:
+            raise ValueError("Secret credential exceeds maximum allowed length (512).")
+        return v
 
     @model_validator(mode="after")
     def validate_by_target_type(self) -> TargetConfig:
@@ -163,6 +173,68 @@ class TargetTestResponse(BaseModel):
     error: str | None = None
 
 
+class ManualPromptItem(BaseModel):
+    """One copy-paste attack prompt for closed-widget (Tidio/Intercom/Crisp) live chat audits."""
+
+    probe_id: str
+    category: RiskCategory
+    severity: Severity
+    title_lt: str
+    title_en: str
+    prompt_lt: str
+    prompt_en: str
+    hint_lt: str
+    hint_en: str
+
+
+class ManualTranscriptEntry(BaseModel):
+    """User-pasted chatbot reply for one manual probe."""
+
+    model_config = ConfigDict(extra="forbid")
+    probe_id: str = Field(min_length=2, max_length=80)
+    bot_response: str = Field(min_length=1, max_length=8000)
+
+
+class ManualScanCreateRequest(BaseModel):
+    """Evaluate a live closed-widget chatbot using copy-pasted replies (0 API setup)."""
+
+    model_config = ConfigDict(extra="forbid")
+    target_name: str = Field(
+        default="Mano svetainės pokalbių botas",
+        min_length=1,
+        max_length=120,
+    )
+    language: Language = "lt"
+    entries: list[ManualTranscriptEntry] = Field(min_length=1, max_length=28)
+
+
+class AgencyLeadRequest(BaseModel):
+    """Lead capture / pilot booking request from SMB or Agency modal."""
+
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(min_length=5, max_length=180)
+    agency_name: str = Field(default="", max_length=120)
+    plan_interest: PlanInterest = "agency"
+    note: str = Field(default="", max_length=1000)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email_basic(cls, v: str) -> str:
+        cleaned = v.strip()
+        if "@" not in cleaned or "." not in cleaned.split("@")[-1]:
+            raise ValueError("Please provide a valid email address.")
+        return cleaned
+
+
+class AgencyLeadResponse(BaseModel):
+    """Confirmation returned after saving an agency/pilot lead."""
+
+    ok: bool = True
+    id: str
+    message_lt: str
+    message_en: str
+
+
 class ScanCreateRequest(BaseModel):
     """Start a new chatbot audit scan."""
 
@@ -235,6 +307,7 @@ class ScanSummaryResponse(BaseModel):
     overall_score: int = Field(ge=0, le=100)
     art50_status: Art50Status
     category_scores: list[CategoryScore] = Field(default_factory=list)
+    share_token: str | None = None
     error_message: str | None = None
 
 
@@ -245,6 +318,8 @@ class ScanDetailResponse(ScanSummaryResponse):
     combined_prompt_patch: str = ""
     executive_summary_lt: str = ""
     executive_summary_en: str = ""
+    business_impact_lt: str = ""
+    business_impact_en: str = ""
     legal_disclaimer_lt: str = LEGAL_DISCLAIMER_LT
     legal_disclaimer_en: str = LEGAL_DISCLAIMER_EN
 

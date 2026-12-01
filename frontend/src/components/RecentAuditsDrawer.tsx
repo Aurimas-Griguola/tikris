@@ -16,7 +16,7 @@ import { formatTimestamp } from "../utils/format";
 interface RecentAuditsDrawerProps {
   open: boolean;
   onClose: () => void;
-  onSelectScan: (scanId: string) => void;
+  onSelectScan: (scanId: string, shareToken?: string | null) => void;
   currentScanId: string | null;
   language: Language;
   t: Translations;
@@ -137,7 +137,7 @@ export function RecentAuditsDrawer({
                     <button
                       type="button"
                       onClick={() => {
-                        onSelectScan(scan.id);
+                        onSelectScan(scan.id, scan.share_token ?? null);
                         onClose();
                       }}
                       className={`w-full cursor-pointer rounded-xl border p-3.5 text-left transition-colors ${

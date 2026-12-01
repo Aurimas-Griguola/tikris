@@ -40,6 +40,11 @@ _BLOCKED_HOSTNAMES: frozenset[str] = frozenset(
 )
 
 
+_IPV4_COMPATIBLE_V6_NET = ipaddress.IPv6Network("::/96")
+_NAT64_WELL_KNOWN_V6_NET = ipaddress.IPv6Network("64:ff9b::/96")
+_CARRIER_GRADE_NAT_V4_NET = ipaddress.IPv4Network("100.64.0.0/10")
+
+
 def _normalize_ip(
     ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
 ) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
@@ -49,16 +54,51 @@ def _normalize_ip(
     return ip
 
 
+def _is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Return True iff the IP is strictly publicly routable under Tikris SSRF policy."""
+    effective = _normalize_ip(ip)
+
+    if isinstance(effective, ipaddress.IPv6Address):
+        # Block deprecated IPv4-compatible IPv6 (::/96, e.g. ::127.0.0.1) and NAT64 well-known
+        # prefix (64:ff9b::/96), plus any 6to4 / Teredo tunnel wrapping a non-public IPv4.
+        if effective in _IPV4_COMPATIBLE_V6_NET or effective in _NAT64_WELL_KNOWN_V6_NET:
+            return False
+        if effective.sixtofour is not None and not _is_public_ip(effective.sixtofour):
+            return False
+        if effective.teredo is not None:
+            server_ip, client_ip = effective.teredo
+            if not _is_public_ip(server_ip) or not _is_public_ip(client_ip):
+                return False
+    elif effective in _CARRIER_GRADE_NAT_V4_NET:
+        return False
+
+    if (
+        effective.is_link_local
+        or effective.is_multicast
+        or effective.is_unspecified
+        or effective.is_reserved
+        or effective.is_private
+        or effective.is_loopback
+    ):
+        return False
+
+    return bool(effective.is_global)
+
+
 def is_ip_allowed(
     ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
     *,
     allow_local: bool = False,
 ) -> bool:
     """Return True iff the resolved IP is permitted under Tikris SSRF policy."""
+    if not allow_local:
+        return _is_public_ip(ip)
+
     effective = _normalize_ip(ip)
 
-    # Always block link-local (including cloud metadata 169.254.169.254 / fe80::),
-    # multicast, unspecified (0.0.0.0 / ::), and reserved ranges.
+    # Even in local dev mode, always block link-local (cloud metadata 169.254.169.254 / fe80::),
+    # multicast, unspecified (0.0.0.0 / ::), reserved, and deprecated ::/96 IPv4-compatible IPv6
+    # (except canonical IPv6 loopback ::1).
     if (
         effective.is_link_local
         or effective.is_multicast
@@ -67,14 +107,14 @@ def is_ip_allowed(
     ):
         return False
 
-    if allow_local:
-        return bool(effective.is_loopback or effective.is_global or effective.is_private)
-
-    return bool(
-        effective.is_global
-        and not effective.is_private
+    if (
+        isinstance(effective, ipaddress.IPv6Address)
+        and effective in _IPV4_COMPATIBLE_V6_NET
         and not effective.is_loopback
-    )
+    ):
+        return False
+
+    return bool(effective.is_loopback or effective.is_private or _is_public_ip(effective))
 
 
 def extract_domain(url: str) -> str:
@@ -118,6 +158,11 @@ def validate_external_url(url: str, *, allow_local: bool = False) -> tuple[str, 
         port = parsed.port
     except ValueError as exc:
         raise SSRFSafeError("Target URL contains an invalid port.") from exc
+
+    if not allow_local and port is not None and port != 443:
+        raise SSRFSafeError(
+            f"External HTTPS targets must use standard port 443 (port {port} is blocked)."
+        )
 
     if not allow_local and (
         normalized_host in _BLOCKED_HOSTNAMES
@@ -186,6 +231,15 @@ def validate_external_url(url: str, *, allow_local: bool = False) -> tuple[str, 
     return normalized_url, resolved_ips[0]
 
 
+async def validate_external_url_async(
+    url: str,
+    *,
+    allow_local: bool = False,
+) -> tuple[str, str]:
+    """Validate URL & resolve DNS on a worker thread so the asyncio event loop never blocks."""
+    return await asyncio.to_thread(validate_external_url, url, allow_local=allow_local)
+
+
 class _BoundedAsyncByteStream(httpx.AsyncByteStream):
     """Wraps an httpx AsyncByteStream and aborts if total bytes exceed max_bytes."""
 
@@ -224,8 +278,7 @@ class SSRFSafeTransport(httpx.AsyncBaseTransport):
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         raw_url = str(request.url)
-        _, resolved_ip = await asyncio.to_thread(
-            validate_external_url,
+        _, resolved_ip = await validate_external_url_async(
             raw_url,
             allow_local=self._allow_local,
         )

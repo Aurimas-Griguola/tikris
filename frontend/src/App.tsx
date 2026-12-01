@@ -5,6 +5,7 @@ import type {
   ComparisonContext,
   HealthResponse,
   Language,
+  ManualScanCreateRequest,
   ScanCreateRequest,
   ScanDetailResponse,
   ScanSummaryResponse,
@@ -17,10 +18,17 @@ import { mergePromptPatch } from "./utils/format";
 
 const LANG_STORAGE_KEY = "tikris.language";
 const SANDBOX_HISTORY_KEY = "tikris.sandbox_prompts";
+const SHARE_TOKENS_KEY = "tikris.share_tokens";
 
 function parseScanIdFromPath(pathname: string): string | null {
   const match = /^\/scans\/([^/]+)\/?$/.exec(pathname);
   return match && match[1] ? decodeURIComponent(match[1]) : null;
+}
+
+function parseShareTokenFromSearch(search: string): string | null {
+  const params = new URLSearchParams(search);
+  const token = params.get("share");
+  return token && token.trim() ? token.trim() : null;
 }
 
 function readStoredLanguage(): Language {
@@ -55,12 +63,38 @@ function saveSandboxHistory(map: Record<string, SandboxDraft>): void {
   }
 }
 
+function readShareTokens(): Record<string, string> {
+  try {
+    const raw = window.sessionStorage.getItem(SHARE_TOKENS_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      return parsed as Record<string, string>;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return {};
+}
+
+function saveShareTokens(map: Record<string, string>): void {
+  try {
+    window.sessionStorage.setItem(SHARE_TOKENS_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
 export function App() {
   const [language, setLanguage] = useState<Language>(readStoredLanguage);
   const [activeScanId, setActiveScanId] = useState<string | null>(() =>
     parseScanIdFromPath(window.location.pathname),
   );
+  const [activeShareToken, setActiveShareToken] = useState<string | null>(() =>
+    parseShareTokenFromSearch(window.location.search),
+  );
   const [initialScanSummary, setInitialScanSummary] = useState<ScanSummaryResponse | null>(null);
+  const [initialScanDetail, setInitialScanDetail] = useState<ScanDetailResponse | null>(null);
   const [comparison, setComparison] = useState<ComparisonContext | null>(null);
 
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -78,15 +112,27 @@ export function App() {
   const [sandboxHistory, setSandboxHistory] = useState<Record<string, SandboxDraft>>(
     readSandboxHistory,
   );
+  const [shareTokens, setShareTokens] = useState<Record<string, string>>(readShareTokens);
 
   const t = TRANSLATIONS[language];
 
-  // Sync language preference & document metadata
+  const rememberShareToken = useCallback((scanId: string, token: string) => {
+    const clean = token.trim();
+    if (!clean) return;
+    setShareTokens((prev) => {
+      if (prev[scanId] === clean) return prev;
+      const updated = { ...prev, [scanId]: clean };
+      saveShareTokens(updated);
+      return updated;
+    });
+  }, []);
+
+  // Sync language preference & document metadata (consistent DI in LT)
   useEffect(() => {
     document.documentElement.lang = language;
     document.title =
       language === "lt"
-        ? "Tikris — AI chatbotų saugumo ir ES DI akto 50 str. auditas"
+        ? "Tikris — DI pokalbių botų saugumo ir ES DI akto 50 str. auditas"
         : "Tikris — AI Chatbot Security & EU AI Act Art. 50 Audit";
     try {
       window.localStorage.setItem(LANG_STORAGE_KEY, language);
@@ -111,11 +157,15 @@ export function App() {
     };
   }, []);
 
-  // Browser back/forward navigation support
+  // Browser back/forward navigation support (preserves ?share= cleanly)
   useEffect(() => {
     const onPopState = () => {
-      setActiveScanId(parseScanIdFromPath(window.location.pathname));
+      const nextScanId = parseScanIdFromPath(window.location.pathname);
+      const nextShare = parseShareTokenFromSearch(window.location.search);
+      setActiveScanId(nextScanId);
+      setActiveShareToken(nextShare);
       setInitialScanSummary(null);
+      setInitialScanDetail(null);
       setComparison(null);
     };
     window.addEventListener("popstate", onPopState);
@@ -125,31 +175,71 @@ export function App() {
   const navigateToScan = useCallback(
     (
       scanId: string,
-      summary: ScanSummaryResponse | null = null,
-      nextComparison: ComparisonContext | null = null,
+      options?: {
+        summary?: ScanSummaryResponse | null;
+        detail?: ScanDetailResponse | null;
+        shareToken?: string | null;
+        comparison?: ComparisonContext | null;
+      },
     ) => {
-      const nextUrl = `/scans/${encodeURIComponent(scanId)}`;
-      if (window.location.pathname !== nextUrl) {
-        window.history.pushState({ scanId }, "", nextUrl);
+      const resolvedShareToken =
+        options?.shareToken ??
+        options?.detail?.share_token ??
+        options?.summary?.share_token ??
+        shareTokens[scanId] ??
+        null;
+
+      if (resolvedShareToken) {
+        rememberShareToken(scanId, resolvedShareToken);
       }
-      setInitialScanSummary(summary);
-      setComparison(nextComparison);
+
+      const nextPath = `/scans/${encodeURIComponent(scanId)}`;
+      const nextUrl = resolvedShareToken
+        ? `${nextPath}?share=${encodeURIComponent(resolvedShareToken)}`
+        : nextPath;
+
+      const currentUrl = `${window.location.pathname}${window.location.search}`;
+      if (currentUrl !== nextUrl) {
+        window.history.pushState({ scanId, shareToken: resolvedShareToken }, "", nextUrl);
+      }
+
+      setInitialScanSummary(options?.summary ?? null);
+      setInitialScanDetail(options?.detail ?? null);
+      setComparison(options?.comparison ?? null);
+      setActiveShareToken(resolvedShareToken);
       setActiveScanId(scanId);
       window.scrollTo({ top: 0, behavior: "smooth" });
     },
-    [],
+    [rememberShareToken, shareTokens],
   );
 
   const navigateHome = useCallback(() => {
-    if (window.location.pathname !== "/") {
+    if (window.location.pathname !== "/" || window.location.search !== "") {
       window.history.pushState({}, "", "/");
     }
     setActiveScanId(null);
+    setActiveShareToken(null);
     setInitialScanSummary(null);
+    setInitialScanDetail(null);
     setComparison(null);
     setLaunchError(null);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
+
+  const handleShareTokenResolved = useCallback(
+    (scanId: string, token: string) => {
+      rememberShareToken(scanId, token);
+      // Silently enrich the address bar with ?share= if missing, without mutating props mid-stream
+      if (
+        window.location.pathname === `/scans/${encodeURIComponent(scanId)}` &&
+        !parseShareTokenFromSearch(window.location.search)
+      ) {
+        const enrichedUrl = `/scans/${encodeURIComponent(scanId)}?share=${encodeURIComponent(token)}`;
+        window.history.replaceState({ scanId, shareToken: token }, "", enrichedUrl);
+      }
+    },
+    [rememberShareToken],
+  );
 
   const formatApiError = useCallback(
     (err: unknown): string => {
@@ -184,7 +274,31 @@ export function App() {
             return updated;
           });
         }
-        navigateToScan(created.id, created, nextComparison);
+        navigateToScan(created.id, {
+          summary: created,
+          shareToken: created.share_token ?? null,
+          comparison: nextComparison,
+        });
+      } catch (err) {
+        setLaunchError(formatApiError(err));
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [formatApiError, navigateToScan],
+  );
+
+  const handleStartManualScan = useCallback(
+    async (request: ManualScanCreateRequest) => {
+      setSubmitting(true);
+      setLaunchError(null);
+      try {
+        const detail = await api.createManualScan(request);
+        navigateToScan(detail.id, {
+          detail,
+          shareToken: detail.share_token ?? null,
+          comparison: null,
+        });
       } catch (err) {
         setLaunchError(formatApiError(err));
       } finally {
@@ -198,8 +312,8 @@ export function App() {
     async (currentScan: ScanDetailResponse) => {
       const hardenedName =
         language === "lt"
-          ? "BalticTech.lt — Apsaugotas Demo botas"
-          : "BalticTech.lt — Hardened Demo Bot";
+          ? "BalticTech.lt — Apsaugotas pavyzdinis DI botas"
+          : "BalticTech.lt — Hardened Sample AI Bot";
 
       await handleStartScan(
         {
@@ -278,11 +392,15 @@ export function App() {
           return updated;
         });
 
-        navigateToScan(created.id, created, {
-          previousScanId: currentScan.id,
-          previousScore: currentScan.overall_score,
-          previousTargetName: currentScan.target_name,
-          kind: "patched_sandbox",
+        navigateToScan(created.id, {
+          summary: created,
+          shareToken: created.share_token ?? null,
+          comparison: {
+            previousScanId: currentScan.id,
+            previousScore: currentScan.overall_score,
+            previousTargetName: currentScan.target_name,
+            kind: "patched_sandbox",
+          },
         });
       } catch (err) {
         setLaunchError(formatApiError(err));
@@ -316,13 +434,16 @@ export function App() {
         {activeScanId ? (
           <ScanDashboard
             scanId={activeScanId}
+            shareToken={activeShareToken}
             initialSummary={initialScanSummary}
+            initialDetail={initialScanDetail}
             comparison={comparison}
             language={language}
             t={t}
             onNavigateHome={navigateHome}
             onCompareWithHardened={handleCompareWithHardened}
             onRetestWithPatch={handleRetestWithPatch}
+            onShareTokenResolved={handleShareTokenResolved}
             actionLoading={submitting}
             actionError={launchError}
             onClearActionError={() => setLaunchError(null)}
@@ -334,6 +455,7 @@ export function App() {
             sandboxDraft={sandboxDraft}
             onSandboxDraftChange={setSandboxDraft}
             onStartScan={(req, ctx) => handleStartScan(req, ctx, null)}
+            onStartManualScan={handleStartManualScan}
             submitting={submitting}
             launchError={launchError}
             onClearLaunchError={() => setLaunchError(null)}
@@ -344,7 +466,9 @@ export function App() {
       <RecentAuditsDrawer
         open={recentOpen}
         onClose={() => setRecentOpen(false)}
-        onSelectScan={(id) => navigateToScan(id, null, null)}
+        onSelectScan={(id, share) =>
+          navigateToScan(id, { shareToken: share ?? null, comparison: null })
+        }
         currentScanId={activeScanId}
         language={language}
         t={t}

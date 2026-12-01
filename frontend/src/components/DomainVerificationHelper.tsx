@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -43,6 +43,13 @@ export function DomainVerificationHelper({
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [checkMessage, setCheckMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Clear stale challenge & status messages whenever the target URL changes
+  useEffect(() => {
+    setChallenge(null);
+    setCheckMessage(null);
+    setError(null);
+  }, [endpointUrl]);
 
   const handleGenerate = async () => {
     const trimmed = endpointUrl.trim();

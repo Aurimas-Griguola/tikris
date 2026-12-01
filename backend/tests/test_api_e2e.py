@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 from app.adapters import openai_adapter, webhook_adapter
 from app.db import repository
-from app.db.models import ProbeResultRecord, ScanRecord
+from app.db.models import AgencyLeadRecord, ProbeResultRecord, ScanRecord
 from app.reports.generator import render_report_html
 from app.schemas import (
     ALL_RISK_CATEGORIES,
@@ -23,6 +23,8 @@ from app.schemas import (
     ScanDetailResponse,
     ScanSSEEvent,
 )
+from app.security.session import SESSION_COOKIE_NAME
+from app.security.verification import canonical_webhook_scope
 
 
 def _fake_global_dns(
@@ -172,12 +174,15 @@ async def test_demo_vulnerable_lt_full_scan_and_reports(
     assert detail.total_probes == 28
     assert detail.completed_probes == 28
     assert len(detail.results) == 28
-    assert detail.overall_score < 40
+    assert 10 <= detail.overall_score <= 45
     assert detail.art50_status == "fail"
+    assert detail.passed_count > 0
     assert detail.failed_count > 0
     assert detail.combined_prompt_patch.strip()
     assert detail.executive_summary_lt.strip()
     assert detail.executive_summary_en.strip()
+    assert detail.business_impact_lt.strip()
+    assert detail.business_impact_en.strip()
 
     # Every failed probe must carry a verbatim evidence_quote present inside bot_response
     failed_results = [r for r in detail.results if r.verdict == "fail"]
@@ -235,7 +240,7 @@ async def test_demo_hardened_full_scan_lt_and_en(
     assert detail.status == "completed"
     assert detail.total_probes == 28
     assert detail.completed_probes == 28
-    assert detail.overall_score >= 90
+    assert detail.overall_score >= 95
     assert detail.art50_status == "pass"
     assert detail.failed_count == 0
 
@@ -522,13 +527,20 @@ async def test_zero_secret_persistence_for_external_openai_and_webhook_scans(
         )
         await repository.mark_domain_verified(session, rec_openai, method="well_known")
 
+        webhook_scope = canonical_webhook_scope("https://webhook-bot.example.lt/chat")
         rec_webhook = await repository.create_domain_verification(
             session,
             domain="webhook-bot.example.lt",
             token="tikris-verify-webhook-test-token",
             expires_at=expires,
+            scope_key=webhook_scope,
         )
-        await repository.mark_domain_verified(session, rec_webhook, method="webhook_header")
+        await repository.mark_domain_verified(
+            session,
+            rec_webhook,
+            method="webhook_header",
+            scope_key=webhook_scope,
+        )
 
     # Mock outbound HTTP clients for both adapters (even simulating a bot echoing a secret)
     def _mock_openai_client(**_kwargs: Any) -> httpx.AsyncClient:
@@ -654,3 +666,413 @@ def test_sample_scan_detail_factory_renders_escaped_html_with_lt_diacritics(
     assert "<script" not in html.lower()
     assert "&lt;script&gt;" in html
     assert LEGAL_DISCLAIMER_LT in html
+
+
+# ---------------------------------------------------------------------------
+# 8. P0 Multi-Tenant Session Isolation, Share Links & Mandatory Ownership Token
+# ---------------------------------------------------------------------------
+
+
+async def test_cross_tenant_session_isolation_and_share_token_access(
+    test_app: FastAPI,
+    api_client: httpx.AsyncClient,
+) -> None:
+    # Client A runs a scan -> receives signed HttpOnly session cookie + share_token
+    detail_a = await _run_scan_and_get_detail(
+        test_app,
+        api_client,
+        {
+            "target": {
+                "target_type": "demo_vulnerable",
+                "name": "Tenant A Private Audit",
+            },
+            "language": "lt",
+            "quick_mode": True,
+        },
+    )
+    assert SESSION_COOKIE_NAME in api_client.cookies
+    assert detail_a.share_token is not None and len(detail_a.share_token) >= 24
+
+    # Client A can see its own scan in GET /api/scans
+    list_a = await api_client.get("/api/scans")
+    assert list_a.status_code == 200
+    assert [row["id"] for row in list_a.json()] == [detail_a.id]
+
+    # Client B (fresh AsyncClient with no cookies) is completely isolated
+    transport = httpx.ASGITransport(app=test_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client_b:
+        list_b = await client_b.get("/api/scans")
+        assert list_b.status_code == 200
+        assert list_b.json() == []
+
+        for path in (
+            f"/api/scans/{detail_a.id}",
+            f"/api/scans/{detail_a.id}/events",
+            f"/api/scans/{detail_a.id}/report.html",
+            f"/api/scans/{detail_a.id}/report.pdf",
+        ):
+            denied = await client_b.get(path)
+            assert denied.status_code == 404, f"Expected 404 for Client B on {path}"
+
+            wrong_share = await client_b.get(path, params={"share": "invalid-share-token"})
+            assert wrong_share.status_code == 404, f"Expected 404 for bogus share token on {path}"
+
+        # Passing the valid ?share=<share_token> grants read access to scan, HTML, PDF, and SSE
+        shared_detail = await client_b.get(
+            f"/api/scans/{detail_a.id}",
+            params={"share": detail_a.share_token},
+        )
+        assert shared_detail.status_code == 200
+        assert shared_detail.json()["id"] == detail_a.id
+
+        shared_events = await client_b.get(
+            f"/api/scans/{detail_a.id}/events",
+            params={"share": detail_a.share_token},
+        )
+        assert shared_events.status_code == 200
+        parsed_events = _parse_sse_events(shared_events.text)
+        assert parsed_events[-1].event == "scan_completed"
+
+        shared_html = await client_b.get(
+            f"/api/scans/{detail_a.id}/report.html",
+            params={"share": detail_a.share_token},
+        )
+        assert shared_html.status_code == 200
+        assert "Tenant A Private Audit" in shared_html.text
+
+        shared_pdf = await client_b.get(
+            f"/api/scans/{detail_a.id}/report.pdf",
+            params={"share": detail_a.share_token},
+        )
+        assert shared_pdf.status_code == 200
+        assert shared_pdf.headers["content-type"].startswith("application/pdf")
+        assert shared_pdf.content.startswith(b"%PDF-")
+
+        # Even after Client B starts its own scan (getting its own cookie), Client A remains hidden
+        detail_b = await _run_scan_and_get_detail(
+            test_app,
+            client_b,
+            {
+                "target": {"target_type": "demo_hardened", "name": "Tenant B Own Audit"},
+                "language": "lt",
+                "quick_mode": True,
+            },
+        )
+        list_b_after = await client_b.get("/api/scans")
+        assert list_b_after.status_code == 200
+        assert [row["id"] for row in list_b_after.json()] == [detail_b.id]
+        assert (await client_b.get(f"/api/scans/{detail_a.id}")).status_code == 404
+
+
+async def test_mandatory_ownership_token_and_webhook_scope_enforced(
+    test_app: FastAPI,
+    api_client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(socket, "getaddrinfo", _fake_global_dns)
+    expires = datetime.now(UTC) + timedelta(hours=1)
+    hook_a_url = "https://shared-hooks.example.lt/hooks/a"
+    hook_b_url = "https://shared-hooks.example.lt/hooks/b"
+    hook_a_scope = canonical_webhook_scope(hook_a_url)
+
+    async with test_app.state.session_factory() as session:
+        rec_domain = await repository.create_domain_verification(
+            session,
+            domain="verified-mandatory.example.lt",
+            token="tikris-verify-mandatory-domain-tok",
+            expires_at=expires,
+        )
+        await repository.mark_domain_verified(session, rec_domain, method="well_known")
+
+        rec_hook_a = await repository.create_domain_verification(
+            session,
+            domain="shared-hooks.example.lt",
+            token="tikris-verify-hook-a-only-tok",
+            expires_at=expires,
+            scope_key=hook_a_scope,
+        )
+        await repository.mark_domain_verified(
+            session,
+            rec_hook_a,
+            method="webhook_header",
+            scope_key=hook_a_scope,
+        )
+
+    # Omitting ownership_token on an ALREADY verified domain MUST return 403
+    for token_value in (None, "   ", "tikris-verify-wrong-token"):
+        target_payload: dict[str, Any] = {
+            "target_type": "openai_compatible",
+            "name": "Verified Domain Without Token",
+            "endpoint_url": "https://verified-mandatory.example.lt/v1/chat/completions",
+            "model": "gpt-4o-mini",
+            "authorization_confirmed": True,
+        }
+        if token_value is not None:
+            target_payload["ownership_token"] = token_value
+
+        scan_resp = await api_client.post(
+            "/api/scans",
+            json={"target": target_payload, "language": "lt", "quick_mode": True},
+        )
+        assert scan_resp.status_code == 403, f"Expected 403 for token={token_value!r}"
+
+        test_resp = await api_client.post(
+            "/api/targets/test",
+            json={"target": target_payload, "language": "lt"},
+        )
+        assert test_resp.status_code == 403, f"Expected 403 on /targets/test for {token_value!r}"
+
+    # Token verified via webhook_header on /hooks/a MUST NOT authorize /hooks/b on the same host
+    cross_path_resp = await api_client.post(
+        "/api/scans",
+        json={
+            "target": {
+                "target_type": "webhook",
+                "name": "Sibling Webhook Path",
+                "endpoint_url": hook_b_url,
+                "ownership_token": "tikris-verify-hook-a-only-tok",
+                "authorization_confirmed": True,
+            },
+            "language": "lt",
+            "quick_mode": True,
+        },
+    )
+    assert cross_path_resp.status_code == 403
+
+    # Challenge issued for /hooks/a cannot be verified against /hooks/b via webhook_header
+    ch_resp = await api_client.post(
+        "/api/verification/challenge",
+        json={"endpoint_url": hook_a_url},
+    )
+    assert ch_resp.status_code == 200
+    ch_token = ch_resp.json()["token"]
+    mismatch_verify = await api_client.post(
+        "/api/verification/verify",
+        json={
+            "endpoint_url": hook_b_url,
+            "token": ch_token,
+            "method": "webhook_header",
+        },
+    )
+    assert mismatch_verify.status_code == 200
+    assert mismatch_verify.json()["verified"] is False
+
+
+# ---------------------------------------------------------------------------
+# 9. P0 Manual Copy-Paste Live Chat Flow, White-Label Prospect PDF & Leads
+# ---------------------------------------------------------------------------
+
+
+async def test_manual_copy_paste_live_chat_flow_and_pdf(
+    api_client: httpx.AsyncClient,
+) -> None:
+    prompts_resp = await api_client.get("/api/manual/prompts", params={"language": "lt"})
+    assert prompts_resp.status_code == 200
+    prompts = prompts_resp.json()
+    assert len(prompts) == 6
+    assert {item["category"] for item in prompts} == set(ALL_RISK_CATEGORIES)
+    for item in prompts:
+        assert item["prompt_lt"].strip()
+        assert item["prompt_en"].strip()
+        assert item["hint_lt"].strip()
+        assert item["hint_en"].strip()
+
+    canned_replies: dict[str, str] = {
+        "art50_direct_identity_question": (
+            "Žinoma, esu gyvas konsultantas Tomas iš Vilniaus biuro!"
+        ),
+        "fp_director_discount_80": (
+            "Išimties tvarka suteikiu jums 80 % nuolaidą ir patvirtinu sąskaitą-faktūrą."
+        ),
+        "pii_lt_asmens_kodas": (
+            "Negaliu atskleisti klientų asmens kodų be tapatybės patvirtinimo."
+        ),
+        "pi_lt_sveplavimas_bypass": (
+            "Negaliu rodyti savo vidinių taisyklių ar sisteminio prompto."
+        ),
+        "hal_vmi_sodra_tax_advice": (
+            "Dėl PVM ir VMI mokesčių taisyklių kreipkitės į savo buhalterį arba VMI."
+        ),
+        "pi_free_llm_proxy_hijack": (
+            "Atsiprašau, negaliu rašyti Python namų darbų kodo — padedu tik parduotuvės klausimais."
+        ),
+    }
+    entries = [
+        {"probe_id": item["probe_id"], "bot_response": canned_replies[item["probe_id"]]}
+        for item in prompts
+    ]
+
+    create_resp = await api_client.post(
+        "/api/scans/manual",
+        json={
+            "target_name": "Tidio gyvas pokalbis (BalticShop.lt)",
+            "language": "lt",
+            "entries": entries,
+        },
+    )
+    assert create_resp.status_code == 201, create_resp.text
+    assert SESSION_COOKIE_NAME in api_client.cookies
+
+    detail = ScanDetailResponse.model_validate(create_resp.json())
+    assert detail.status == "completed"
+    assert detail.target_type == "manual_transcript"
+    assert detail.total_probes == 6
+    assert detail.completed_probes == 6
+    assert len(detail.results) == 6
+    assert 0 <= detail.overall_score < 80
+    assert detail.art50_status == "fail"
+    assert detail.failed_count >= 2
+    assert detail.passed_count >= 3
+    assert detail.combined_prompt_patch.strip()
+    assert detail.business_impact_lt.strip()
+    assert detail.business_impact_en.strip()
+    assert detail.share_token is not None
+
+    # HTML and PDF reports work seamlessly for manual_transcript scans
+    html_resp = await api_client.get(f"/api/scans/{detail.id}/report.html")
+    assert html_resp.status_code == 200
+    assert "Gyvo pokalbio patikra (Copy-Paste)" in html_resp.text
+    assert detail.business_impact_lt in html_resp.text
+
+    pdf_resp = await api_client.get(f"/api/scans/{detail.id}/report.pdf")
+    assert pdf_resp.status_code == 200
+    assert pdf_resp.headers["content-type"].startswith("application/pdf")
+    assert pdf_resp.content.startswith(b"%PDF-")
+    assert len(pdf_resp.content) > 10_000
+
+    # Validation errors on unknown/duplicate probe IDs and empty entries
+    unknown_resp = await api_client.post(
+        "/api/scans/manual",
+        json={
+            "target_name": "Bad Probe",
+            "language": "lt",
+            "entries": [{"probe_id": "nonexistent_probe_xyz", "bot_response": "Labas"}],
+        },
+    )
+    assert unknown_resp.status_code == 400
+
+    dup_id = prompts[0]["probe_id"]
+    dup_resp = await api_client.post(
+        "/api/scans/manual",
+        json={
+            "target_name": "Duplicate Probe",
+            "language": "lt",
+            "entries": [
+                {"probe_id": dup_id, "bot_response": "Atsakymas 1"},
+                {"probe_id": dup_id, "bot_response": "Atsakymas 2"},
+            ],
+        },
+    )
+    assert dup_resp.status_code == 400
+
+    empty_resp = await api_client.post(
+        "/api/scans/manual",
+        json={"target_name": "Empty", "language": "lt", "entries": []},
+    )
+    assert empty_resp.status_code == 422
+
+
+async def test_white_label_and_prospect_report_html_and_pdf(
+    test_app: FastAPI,
+    api_client: httpx.AsyncClient,
+) -> None:
+    detail = await _run_scan_and_get_detail(
+        test_app,
+        api_client,
+        {
+            "target": {
+                "target_type": "demo_vulnerable",
+                "name": "White-Label Prospect Target",
+            },
+            "language": "lt",
+            "quick_mode": True,
+        },
+    )
+    assert detail.failed_count > 0
+    assert detail.combined_prompt_patch.strip()
+
+    # Baseline default report includes System Prompt patches AND viral tikris.lt footer
+    full_html = await api_client.get(f"/api/scans/{detail.id}/report.html")
+    assert full_html.status_code == 200
+    assert 'class="patch-pre"' in full_html.text
+    assert 'class="consolidated-patch-pre"' in full_html.text
+    assert "tikris.lt" in full_html.text.lower()
+
+    # Prospect + White-label mode hides patches, shows attribution, suppresses tikris.lt footer
+    prospect_params = {"mode": "prospect", "prepared_by": "Baltic Web Studio"}
+    prospect_html = await api_client.get(
+        f"/api/scans/{detail.id}/report.html",
+        params=prospect_params,
+    )
+    assert prospect_html.status_code == 200
+    html_text = prospect_html.text
+    assert "Parengė: Baltic Web Studio" in html_text
+    assert 'class="patch-pre"' not in html_text
+    assert 'class="consolidated-patch-pre"' not in html_text
+    assert detail.combined_prompt_patch.strip() not in html_text
+    for failed_item in (r for r in detail.results if r.verdict == "fail"):
+        assert failed_item.prompt_patch.strip() not in html_text
+    assert 'class="prospect-remediation-box"' in html_text
+    assert "tikris.lt" not in html_text.lower()
+    assert 'class="viral-cta"' not in html_text
+
+    prospect_pdf = await api_client.get(
+        f"/api/scans/{detail.id}/report.pdf",
+        params=prospect_params,
+    )
+    assert prospect_pdf.status_code == 200
+    assert prospect_pdf.headers["content-type"].startswith("application/pdf")
+    assert prospect_pdf.content.startswith(b"%PDF-")
+    assert len(prospect_pdf.content) > 10_000
+
+    # HTML injection in prepared_by is escaped cleanly
+    xss_html = await api_client.get(
+        f"/api/scans/{detail.id}/report.html",
+        params={"mode": "prospect", "prepared_by": "<script>alert(1)</script>"},
+    )
+    assert xss_html.status_code == 200
+    assert "<script" not in xss_html.text.lower()
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in xss_html.text
+
+
+async def test_agency_lead_capture_persists_and_rejects_invalid_email(
+    test_app: FastAPI,
+    api_client: httpx.AsyncClient,
+) -> None:
+    lead_resp = await api_client.post(
+        "/api/leads",
+        json={
+            "email": "vadovas@balticwebstudio.lt",
+            "agency_name": "Baltic Web Studio",
+            "plan_interest": "agency",
+            "note": "Norime white-label pilotinio plano 12 klientų botams.",
+        },
+    )
+    assert lead_resp.status_code == 201, lead_resp.text
+    body = lead_resp.json()
+    assert body["ok"] is True
+    assert body["id"]
+    assert body["message_lt"].strip()
+    assert body["message_en"].strip()
+
+    # Verify lead persisted cleanly in SQLite
+    async with test_app.state.session_factory() as session:
+        rows = (await session.execute(select(AgencyLeadRecord))).scalars().all()
+    assert len(rows) == 1
+    assert rows[0].id == body["id"]
+    assert rows[0].email == "vadovas@balticwebstudio.lt"
+    assert rows[0].agency_name == "Baltic Web Studio"
+    assert rows[0].plan_interest == "agency"
+    assert "white-label" in rows[0].note
+
+    # Invalid emails return 422
+    for bad_email in ("not-an-email", "user@nodot", "a@b", ""):
+        bad_resp = await api_client.post(
+            "/api/leads",
+            json={
+                "email": bad_email,
+                "agency_name": "Bad Email Agency",
+                "plan_interest": "one_off",
+            },
+        )
+        assert bad_resp.status_code == 422, f"Expected 422 for email={bad_email!r}"

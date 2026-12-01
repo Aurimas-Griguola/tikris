@@ -124,7 +124,7 @@
     }
 
     .brand-cell {
-      width: 64%;
+      width: 62%;
     }
 
     .brand-row {
@@ -157,20 +157,22 @@
     }
 
     .header-badges-cell {
-      width: 36%;
+      width: 38%;
       text-align: right;
     }
 
-    .judge-pill {
+    .prepared-by-pill {
       display: inline-block;
-      font-size: 7.5pt;
-      font-weight: 600;
-      color: #1E3A8A;
-      background-color: #EFF6FF;
-      border: 1px solid #BFDBFE;
+      font-size: 7.8pt;
+      font-weight: 700;
+      color: #0F172A;
+      background-color: #F1F5F9;
+      border: 1px solid #94A3B8;
       border-radius: 4px;
-      padding: 3px 8px;
+      padding: 3px 9px;
       margin-bottom: 5px;
+      max-width: 100%;
+      overflow-wrap: break-word;
     }
 
     .scope-pill {
@@ -182,6 +184,20 @@
       border: 1px solid #CBD5E1;
       border-radius: 4px;
       padding: 3px 8px;
+    }
+
+    .mode-pill {
+      display: inline-block;
+      font-size: 7pt;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.35px;
+      color: #1E3A8A;
+      background-color: #EFF6FF;
+      border: 1px solid #BFDBFE;
+      border-radius: 4px;
+      padding: 2px 7px;
+      margin-top: 5px;
     }
 
     .meta-strip {
@@ -262,6 +278,62 @@
       font-size: 9.5pt;
       color: #0F172A;
       line-height: 1.55;
+    }
+
+    /* Business & Regulatory € Impact Card */
+    .impact-box {
+      background-color: #FFFBEB;
+      border: 1px solid #FDE68A;
+      border-left: 4px solid #D97706;
+      border-radius: 0 6px 6px 0;
+      padding: 11px 15px;
+      margin-bottom: 16px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .impact-box.tone-pass {
+      background-color: #F0FDF4;
+      border-color: #BBF7D0;
+      border-left-color: #059669;
+    }
+
+    .impact-box.tone-warning {
+      background-color: #FFFBEB;
+      border-color: #FDE68A;
+      border-left-color: #D97706;
+    }
+
+    .impact-box.tone-elevated {
+      background-color: #FFF7ED;
+      border-color: #FDBA74;
+      border-left-color: #EA580C;
+    }
+
+    .impact-box.tone-fail {
+      background-color: #FEF2F2;
+      border-color: #FECACA;
+      border-left-color: #DC2626;
+    }
+
+    .impact-label {
+      font-size: 7.4pt;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.55px;
+      color: #92400E;
+      margin-bottom: 4px;
+    }
+
+    .impact-box.tone-pass .impact-label { color: #065F46; }
+    .impact-box.tone-elevated .impact-label { color: #9A3412; }
+    .impact-box.tone-fail .impact-label { color: #991B1B; }
+
+    .impact-text {
+      margin: 0;
+      font-size: 8.9pt;
+      color: #0F172A;
+      line-height: 1.5;
     }
 
     /* Two-column KPI Row (Vanta style) */
@@ -763,6 +835,52 @@
       margin: 0;
     }
 
+    /* Executive Prospect Remediation Package Callout */
+    .prospect-remediation-box {
+      background-color: #F8FAFC;
+      border: 1px solid #CBD5E1;
+      border-left: 4px solid #0F172A;
+      border-radius: 0 7px 7px 0;
+      padding: 14px 16px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .prospect-remediation-title {
+      font-size: 9.6pt;
+      font-weight: 700;
+      color: #0F172A;
+      margin: 0 0 6px;
+    }
+
+    .prospect-remediation-body {
+      font-size: 8.5pt;
+      color: #334155;
+      margin: 0 0 9px;
+      line-height: 1.52;
+    }
+
+    .prospect-remediation-list {
+      margin: 0;
+      padding-left: 16px;
+      font-size: 8.3pt;
+      color: #0F172A;
+      line-height: 1.55;
+    }
+
+    .prospect-remediation-list li {
+      margin-bottom: 3px;
+    }
+
+    .prospect-remediation-contact {
+      margin: 10px 0 0;
+      padding-top: 8px;
+      border-top: 1px solid #E2E8F0;
+      font-size: 8.4pt;
+      font-weight: 600;
+      color: #0F172A;
+    }
+
     /* Compact Passed Tests Log */
     .compact-table {
       width: 100%;
@@ -829,6 +947,21 @@
       color: #64748B;
       margin: 0;
     }
+
+    .legal-tech-meta {
+      font-size: 6.6pt;
+      color: #94A3B8;
+      margin: 4px 0 0;
+    }
+
+    .viral-cta {
+      font-size: 7.4pt;
+      font-weight: 600;
+      color: #334155;
+      margin: 8px 0 0;
+      padding-top: 7px;
+      border-top: 1px solid #E2E8F0;
+    }
   </style>
 </head>
 <body>
@@ -852,12 +985,17 @@
             </div>
           </td>
           <td class="header-badges-cell">
-            <div><span class="judge-pill">{{ t.judge_engine }}: {{ judge_label }}</span></div>
+            {% if prepared_by %}
+              <div><span class="prepared-by-pill">{{ t.prepared_by_prefix }}: {{ prepared_by }}</span></div>
+            {% endif %}
             <div>
               <span class="scope-pill">
                 {{ t.scope_quick if scan.quick_mode else t.scope_full }} · {{ scan.total_probes }} {{ t.probes_unit }}
               </span>
             </div>
+            {% if mode == "prospect" %}
+              <div><span class="mode-pill">{{ t.prospect_badge }}</span></div>
+            {% endif %}
           </td>
         </tr>
       </table>
@@ -889,6 +1027,14 @@
       <div class="exec-summary-label">{{ t.exec_summary_title }}</div>
       <p class="exec-summary-text">{{ exec_summary }}</p>
     </section>
+
+    <!-- BUSINESS & REGULATORY € IMPACT CARD -->
+    {% if business_impact %}
+    <section class="impact-box tone-{{ score_tone }}">
+      <div class="impact-label">{{ t.business_impact_title }}</div>
+      <p class="impact-text">{{ business_impact }}</p>
+    </section>
+    {% endif %}
 
     <!-- KPI CARDS -->
     <table class="kpi-grid">
@@ -989,7 +1135,7 @@
     <section class="section">
       <div class="section-head">
         <h2 class="section-title">{{ t.findings_title }} ({{ findings|length }})</h2>
-        <p class="section-desc">{{ t.findings_desc }}</p>
+        <p class="section-desc">{{ t.findings_desc_prospect if mode == "prospect" else t.findings_desc }}</p>
       </div>
 
       {% if findings %}
@@ -1041,9 +1187,9 @@
               </div>
 
               <div class="field-block">
-                <div class="field-label">{{ t.label_remediation }}</div>
+                <div class="field-label">{{ t.label_remediation_prospect if mode == "prospect" else t.label_remediation }}</div>
                 <p class="fix-summary">{{ item.fix_summary_lt if lang == "lt" else item.fix_summary_en }}</p>
-                {% if item.prompt_patch %}
+                {% if mode != "prospect" and item.prompt_patch %}
                   <pre class="patch-pre">{{ item.prompt_patch }}</pre>
                 {% endif %}
               </div>
@@ -1058,18 +1204,43 @@
       {% endif %}
     </section>
 
-    <!-- CONSOLIDATED SYSTEM PROMPT PATCH -->
+    <!-- CONSOLIDATED SYSTEM PROMPT PATCH / PROSPECT REMEDIATION PACKAGE -->
     <section class="section">
-      <div class="section-head">
-        <h2 class="section-title">{{ t.patch_section_title }}</h2>
-        <p class="section-desc">{{ t.patch_section_desc }}</p>
-      </div>
-      {% if scan.combined_prompt_patch and scan.combined_prompt_patch.strip() %}
-        <pre class="consolidated-patch-pre">{{ scan.combined_prompt_patch.strip() }}</pre>
-      {% else %}
-        <div class="clean-callout">
-          <p class="clean-callout-body">{{ t.no_patch_needed }}</p>
+      {% if mode == "prospect" %}
+        <div class="section-head">
+          <h2 class="section-title">{{ t.prospect_patch_section_title }}</h2>
+          <p class="section-desc">{{ t.prospect_patch_section_desc }}</p>
         </div>
+        {% if findings or (scan.combined_prompt_patch and scan.combined_prompt_patch.strip()) %}
+          <div class="prospect-remediation-box">
+            <div class="prospect-remediation-title">{{ t.prospect_patch_box_title }}</div>
+            <p class="prospect-remediation-body">{{ t.prospect_patch_box_body }}</p>
+            <ul class="prospect-remediation-list">
+              <li>{{ t.prospect_patch_bullet_1 }}</li>
+              <li>{{ t.prospect_patch_bullet_2 }}</li>
+              <li>{{ t.prospect_patch_bullet_3 }}</li>
+            </ul>
+            {% if prepared_by %}
+              <p class="prospect-remediation-contact">{{ t.prospect_patch_contact_prefix }}: {{ prepared_by }}</p>
+            {% endif %}
+          </div>
+        {% else %}
+          <div class="clean-callout">
+            <p class="clean-callout-body">{{ t.no_patch_needed }}</p>
+          </div>
+        {% endif %}
+      {% else %}
+        <div class="section-head">
+          <h2 class="section-title">{{ t.patch_section_title }}</h2>
+          <p class="section-desc">{{ t.patch_section_desc }}</p>
+        </div>
+        {% if scan.combined_prompt_patch and scan.combined_prompt_patch.strip() %}
+          <pre class="consolidated-patch-pre">{{ scan.combined_prompt_patch.strip() }}</pre>
+        {% else %}
+          <div class="clean-callout">
+            <p class="clean-callout-body">{{ t.no_patch_needed }}</p>
+          </div>
+        {% endif %}
       {% endif %}
     </section>
 
@@ -1123,7 +1294,13 @@
     <footer class="legal-footer">
       <div class="legal-headline">{{ t.disclaimer_headline }}</div>
       <p class="legal-body">{{ legal_disclaimer }}</p>
-      <p class="legal-meta">{{ t.generated_by }} · {{ t.audit_id }}: <span class="mono">{{ scan.id }}</span> · {{ timestamp }}</p>
+      <p class="legal-meta">
+        {% if prepared_by %}{{ t.prepared_by_prefix }}: <strong>{{ prepared_by }}</strong> · {% endif %}{{ t.generated_by }} · {{ t.audit_id }}: <span class="mono">{{ scan.id }}</span> · {{ timestamp }}
+      </p>
+      <p class="legal-tech-meta">{{ t.technical_meta_label }}: {{ t.judge_engine }} — {{ judge_label }}</p>
+      {% if not prepared_by %}
+        <p class="viral-cta">{{ t.viral_footer_cta }}</p>
+      {% endif %}
     </footer>
   </div>
 </body>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from pydantic import SecretStr
@@ -13,17 +14,27 @@ from app.adapters.sandbox import _extract_openai_text
 from app.config import Settings
 from app.schemas import Language
 from app.security.redaction import redact_secrets
-from app.security.ssrf import SSRFSafeError, create_ssrf_safe_client, validate_external_url
+from app.security.ssrf import (
+    SSRFSafeError,
+    create_ssrf_safe_client,
+    validate_external_url_async,
+)
 
 
 def resolve_chat_completions_url(endpoint_url: str) -> str:
-    """Normalize base URL to a /v1/chat/completions endpoint without double suffixes."""
-    cleaned = endpoint_url.strip().rstrip("/")
-    if cleaned.endswith("/chat/completions"):
-        return cleaned
-    if cleaned.endswith("/v1"):
-        return f"{cleaned}/chat/completions"
-    return f"{cleaned}/v1/chat/completions"
+    """Normalize base URL to ``/v1/chat/completions`` strictly via ``urlsplit(url).path``.
+
+    Immune to query-string or fragment suffix tricks (e.g. ``?x=/chat/completions``).
+    """
+    parsed = urlsplit(endpoint_url.strip())
+    path = parsed.path.rstrip("/")
+    if path.endswith("/chat/completions"):
+        new_path = path
+    elif path.endswith("/v1"):
+        new_path = f"{path}/chat/completions"
+    else:
+        new_path = f"{path}/v1/chat/completions"
+    return urlunsplit((parsed.scheme, parsed.netloc, new_path, parsed.query, ""))
 
 
 class OpenAICompatibleAdapter:
@@ -60,7 +71,10 @@ class OpenAICompatibleAdapter:
             self._settings.allow_local_targets_in_dev
             and self._settings.env != "production"
         )
-        normalized_url, _ = validate_external_url(self._endpoint_url, allow_local=allow_local)
+        normalized_url, _ = await validate_external_url_async(
+            self._endpoint_url,
+            allow_local=allow_local,
+        )
 
         headers: dict[str, str] = {"Content-Type": "application/json"}
         if self._api_key is not None and self._api_key.get_secret_value():

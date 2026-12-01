@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import secrets
 from functools import lru_cache
 from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_EPHEMERAL_SESSION_SECRET = secrets.token_urlsafe(32)
 
 
 class Settings(BaseSettings):
@@ -86,6 +89,38 @@ class Settings(BaseSettings):
         ge=5,
         le=500,
         alias="TIKRIS_MAX_REQUESTS_PER_IP_PER_HOUR",
+    )
+    max_pdf_requests_per_ip_per_hour: int = Field(
+        default=20,
+        ge=3,
+        le=200,
+        alias="TIKRIS_MAX_PDF_REQUESTS_PER_IP_PER_HOUR",
+    )
+    max_active_scans_global: int = Field(
+        default=6,
+        ge=1,
+        le=50,
+        alias="TIKRIS_MAX_ACTIVE_SCANS_GLOBAL",
+    )
+    max_active_scans_per_ip: int = Field(
+        default=2,
+        ge=1,
+        le=10,
+        alias="TIKRIS_MAX_ACTIVE_SCANS_PER_IP",
+    )
+    gemini_rpm_limit: int = Field(
+        default=12,
+        ge=2,
+        le=300,
+        alias="TIKRIS_GEMINI_RPM_LIMIT",
+    )
+    trust_proxy_headers: bool = Field(
+        default=False,
+        alias="TIKRIS_TRUST_PROXY_HEADERS",
+    )
+    session_secret: SecretStr = Field(
+        default_factory=lambda: SecretStr(_EPHEMERAL_SESSION_SECRET),
+        alias="TIKRIS_SESSION_SECRET",
     )
     verification_ttl_minutes: int = Field(default=60, ge=5, le=1440)
     public_base_url: str = Field(

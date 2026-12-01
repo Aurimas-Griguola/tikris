@@ -1,4 +1,4 @@
-"""FastAPI HTTP & SSE endpoints implementing docs/API_CONTRACT.md."""
+"""FastAPI HTTP & SSE endpoints implementing docs/API_CONTRACT.md (v0.2 P0 Hardened)."""
 
 from __future__ import annotations
 
@@ -25,18 +25,23 @@ from app.adapters.demo_bot import (
 from app.adapters.openai_adapter import resolve_chat_completions_url
 from app.config import Settings, get_settings
 from app.db import repository
-from app.redteam.catalog import catalog_meta, load_catalog
+from app.redteam.catalog import catalog_meta, get_manual_prompts, load_catalog
 from app.reports.generator import (
     is_weasyprint_available,
     render_report_html,
-    render_report_pdf,
+    render_report_pdf_async,
 )
 from app.runner import ScanManager
 from app.schemas import (
+    AgencyLeadRequest,
+    AgencyLeadResponse,
     CatalogProbeMeta,
     HealthResponse,
     JudgeProvider,
     Language,
+    ManualPromptItem,
+    ManualScanCreateRequest,
+    ReportMode,
     ScanCreateRequest,
     ScanDetailResponse,
     ScanSummaryResponse,
@@ -50,9 +55,20 @@ from app.schemas import (
 )
 from app.security.ratelimit import RateLimiter
 from app.security.redaction import redact_secrets
-from app.security.ssrf import SSRFSafeError, extract_domain, validate_external_url
+from app.security.session import (
+    SESSION_COOKIE_NAME,
+    create_session_cookie_value,
+    generate_session_id,
+    verify_session_cookie_value,
+)
+from app.security.ssrf import (
+    SSRFSafeError,
+    extract_domain,
+    validate_external_url_async,
+)
 from app.security.verification import (
-    build_challenge_response,
+    build_challenge_response_async,
+    canonical_webhook_scope,
     generate_verification_token,
     verify_domain_ownership,
 )
@@ -61,6 +77,7 @@ health_router = APIRouter(tags=["health"])
 router = APIRouter(prefix="/api", tags=["tikris"])
 
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9_-]")
+_SESSION_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 30  # 30 days
 
 
 class DemoPromptsResponse(BaseModel):
@@ -98,10 +115,17 @@ ScanManagerDep = Annotated[ScanManager, Depends(get_scan_manager)]
 RateLimiterDep = Annotated[RateLimiter, Depends(get_rate_limiter)]
 
 
-def _client_ip(request: Request) -> str:
-    fly_ip = request.headers.get("fly-client-ip")
-    if fly_ip and fly_ip.strip():
-        return fly_ip.strip()
+def _client_ip(request: Request, settings: Settings) -> str:
+    """Resolve client IP, trusting proxy headers ONLY when explicitly enabled in settings."""
+    if settings.trust_proxy_headers:
+        fly_ip = request.headers.get("fly-client-ip")
+        if fly_ip and fly_ip.strip():
+            return fly_ip.strip()
+        xff = request.headers.get("x-forwarded-for")
+        if xff:
+            first_hop = xff.split(",", 1)[0].strip()
+            if first_hop:
+                return first_hop
     if request.client is not None and request.client.host:
         return request.client.host
     return "unknown"
@@ -120,13 +144,41 @@ def _judge_provider_name(settings: Settings) -> JudgeProvider:
     return "offline_heuristic"
 
 
+def _get_session_id(request: Request, settings: Settings) -> str | None:
+    cookie_val = request.cookies.get(SESSION_COOKIE_NAME)
+    return verify_session_cookie_value(cookie_val, settings.session_secret)
+
+
+def _ensure_session_cookie(
+    request: Request,
+    response: Response,
+    settings: Settings,
+) -> str:
+    """Return verified caller session_id or mint and attach a signed HttpOnly cookie."""
+    existing = _get_session_id(request, settings)
+    if existing is not None:
+        return existing
+    session_id = generate_session_id()
+    signed_value = create_session_cookie_value(session_id, settings.session_secret)
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=signed_value,
+        httponly=True,
+        samesite="lax",
+        secure=settings.env == "production",
+        max_age=_SESSION_COOKIE_MAX_AGE_SECONDS,
+        path="/",
+    )
+    return session_id
+
+
 async def _validate_external_target(
     target: TargetConfig,
     *,
     session: AsyncSession,
     settings: Settings,
 ) -> str | None:
-    """Validate SSRF safety and domain ownership for external targets; return domain if external."""
+    """Validate SSRF safety and mandatory scope-bound ownership token for external targets."""
     if target.target_type not in ("openai_compatible", "webhook"):
         return None
     if not target.endpoint_url:
@@ -142,24 +194,39 @@ async def _validate_external_target(
     )
     allow_local = _allow_local(settings)
     try:
-        normalized_url, _ = validate_external_url(url_to_validate, allow_local=allow_local)
+        normalized_url, _ = await validate_external_url_async(
+            url_to_validate,
+            allow_local=allow_local,
+        )
     except SSRFSafeError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     domain = extract_domain(normalized_url)
+    scope_key = canonical_webhook_scope(normalized_url)
+
     if settings.require_domain_verification:
+        if not target.ownership_token or not target.ownership_token.strip():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    f"A verified ownership_token is required to test external domain '{domain}'. "
+                    "Complete verification via /api/verification/challenge and "
+                    "/api/verification/verify first."
+                ),
+            )
         verified = await repository.is_domain_verified(
             session,
             domain=domain,
+            scope_key=scope_key,
             token=target.ownership_token,
         )
         if not verified:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=(
-                    f"External domain '{domain}' ownership has not been verified. "
-                    "Complete domain verification via /api/verification/challenge and "
-                    "/api/verification/verify first."
+                    f"External endpoint '{scope_key}' is not authorized by the supplied "
+                    "ownership_token. Complete verification for this domain or exact webhook "
+                    "path first."
                 ),
             )
     return domain
@@ -167,7 +234,7 @@ async def _validate_external_target(
 
 @health_router.get("/healthz", response_model=HealthResponse)
 async def healthz(settings: SettingsDep) -> HealthResponse:
-    """Healthcheck endpoint for Docker, Fly.io, and uptime monitoring."""
+    """Healthcheck endpoint for Docker, Railway, Fly.io, and uptime monitoring."""
     return HealthResponse(
         status="ok",
         app=settings.app_name,
@@ -200,6 +267,13 @@ async def get_demo_prompts(language: Language = "lt") -> DemoPromptsResponse:
     )
 
 
+@router.get("/manual/prompts", response_model=list[ManualPromptItem])
+async def list_manual_prompts(language: Language = "lt") -> list[ManualPromptItem]:
+    """Return 6 curated copy-paste prompts for closed-widget live chat audits."""
+    del language  # Each ManualPromptItem includes both LT and EN prompt/title/hint fields.
+    return get_manual_prompts()
+
+
 @router.post("/verification/challenge", response_model=VerificationChallengeResponse)
 async def create_verification_challenge(
     payload: VerificationChallengeRequest,
@@ -209,11 +283,11 @@ async def create_verification_challenge(
     rate_limiter: RateLimiterDep,
 ) -> VerificationChallengeResponse:
     """Generate a 30-second domain/webhook ownership challenge token."""
-    rate_limiter.enforce_ip_limit(_client_ip(request))
+    rate_limiter.enforce_ip_limit(_client_ip(request, settings))
     token = generate_verification_token()
     expires_at = datetime.now(UTC) + timedelta(minutes=settings.verification_ttl_minutes)
     try:
-        response = build_challenge_response(
+        challenge, normalized_url = await build_challenge_response_async(
             payload.endpoint_url,
             token=token,
             expires_at=expires_at,
@@ -222,13 +296,15 @@ async def create_verification_challenge(
     except SSRFSafeError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
+    scope_key = canonical_webhook_scope(normalized_url)
     await repository.create_domain_verification(
         session,
-        domain=response.domain,
-        token=response.token,
+        domain=challenge.domain,
+        token=challenge.token,
         expires_at=expires_at,
+        scope_key=scope_key,
     )
-    return response
+    return challenge
 
 
 @router.post("/verification/verify", response_model=VerificationCheckResponse)
@@ -240,14 +316,18 @@ async def check_verification(
     rate_limiter: RateLimiterDep,
 ) -> VerificationCheckResponse:
     """Verify domain or webhook ownership using well_known, meta_tag, dns_txt, or webhook_header."""
-    rate_limiter.enforce_ip_limit(_client_ip(request))
+    rate_limiter.enforce_ip_limit(_client_ip(request, settings))
     allow_local = _allow_local(settings)
     try:
-        normalized_url, _ = validate_external_url(payload.endpoint_url, allow_local=allow_local)
+        normalized_url, _ = await validate_external_url_async(
+            payload.endpoint_url,
+            allow_local=allow_local,
+        )
     except SSRFSafeError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     domain = extract_domain(normalized_url)
+    webhook_scope = canonical_webhook_scope(normalized_url)
     record = await repository.get_domain_verification(
         session,
         domain=domain,
@@ -277,6 +357,22 @@ async def check_verification(
             detail="Verification challenge token has expired. Please request a new challenge.",
         )
 
+    if (
+        payload.method == "webhook_header"
+        and record.scope_key
+        and record.scope_key.startswith(("http://", "https://"))
+        and record.scope_key != webhook_scope
+    ):
+        return VerificationCheckResponse(
+            verified=False,
+            domain=domain,
+            method=payload.method,
+            detail=(
+                "Verification token was issued for a different webhook endpoint URL. "
+                "Request a new challenge for this exact webhook path."
+            ),
+        )
+
     try:
         result = await verify_domain_ownership(
             normalized_url,
@@ -290,7 +386,13 @@ async def check_verification(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     if result.verified:
-        await repository.mark_domain_verified(session, record, method=payload.method)
+        verified_scope = webhook_scope if payload.method == "webhook_header" else domain
+        await repository.mark_domain_verified(
+            session,
+            record,
+            method=payload.method,
+            scope_key=verified_scope,
+        )
     return result
 
 
@@ -304,7 +406,7 @@ async def test_target(
     rate_limiter: RateLimiterDep,
 ) -> TargetTestResponse:
     """Send 1 benign connectivity probe to validate target setup and response parsing."""
-    rate_limiter.enforce_ip_limit(_client_ip(request))
+    rate_limiter.enforce_ip_limit(_client_ip(request, settings))
     await _validate_external_target(payload.target, session=session, settings=settings)
 
     adapter = scan_manager.build_adapter(payload.target)
@@ -343,35 +445,102 @@ async def test_target(
 async def create_scan(
     payload: ScanCreateRequest,
     request: Request,
+    response: Response,
     session: DbSessionDep,
     settings: SettingsDep,
     scan_manager: ScanManagerDep,
     rate_limiter: RateLimiterDep,
 ) -> ScanSummaryResponse:
-    """Start an asynchronous red-team and EU AI Act Art. 50 audit scan."""
-    rate_limiter.enforce_ip_limit(_client_ip(request))
+    """Start a session-isolated asynchronous red-team and EU AI Act Art. 50 audit scan."""
+    client_ip = _client_ip(request, settings)
+    rate_limiter.enforce_ip_limit(client_ip)
     domain = await _validate_external_target(payload.target, session=session, settings=settings)
     if domain is not None:
         rate_limiter.enforce_domain_limit(domain)
 
+    rate_limiter.acquire_scan_slot(client_ip)
+    slot_handed_off = False
     try:
-        return await scan_manager.start_scan(payload)
+        session_id = _ensure_session_cookie(request, response, settings)
+        summary = await scan_manager.start_scan(
+            payload,
+            session_id=session_id,
+            on_finish=lambda: rate_limiter.release_scan_slot(client_ip),
+        )
+        slot_handed_off = True
+        return summary
     except SSRFSafeError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    finally:
+        if not slot_handed_off:
+            rate_limiter.release_scan_slot(client_ip)
+
+
+@router.post(
+    "/scans/manual",
+    response_model=ScanDetailResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_manual_scan(
+    payload: ManualScanCreateRequest,
+    request: Request,
+    response: Response,
+    settings: SettingsDep,
+    scan_manager: ScanManagerDep,
+    rate_limiter: RateLimiterDep,
+) -> ScanDetailResponse:
+    """Evaluate user-pasted closed-widget chatbot replies with zero API setup."""
+    client_ip = _client_ip(request, settings)
+    rate_limiter.enforce_ip_limit(client_ip)
+    rate_limiter.acquire_scan_slot(client_ip)
+    try:
+        session_id = _ensure_session_cookie(request, response, settings)
+        return await scan_manager.run_manual_transcript_scan(
+            payload,
+            session_id=session_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    finally:
+        rate_limiter.release_scan_slot(client_ip)
 
 
 @router.get("/scans", response_model=list[ScanSummaryResponse])
-async def list_scans(session: DbSessionDep) -> list[ScanSummaryResponse]:
-    """Return the latest 20 audit scans ordered newest-first."""
-    return await repository.list_recent_scans(session, limit=20)
+async def list_scans(
+    request: Request,
+    session: DbSessionDep,
+    settings: SettingsDep,
+) -> list[ScanSummaryResponse]:
+    """Return the latest 20 audit scans belonging strictly to the caller's signed session."""
+    session_id = _get_session_id(request, settings)
+    return await repository.list_scans(
+        session,
+        session_id=session_id,
+        limit=20,
+        session_secret=settings.session_secret,
+    )
 
 
 @router.get("/scans/{scan_id}", response_model=ScanDetailResponse)
-async def get_scan(scan_id: str, session: DbSessionDep) -> ScanDetailResponse:
-    """Return complete scan details including probe proofs and Copy-Paste prompt fixes."""
-    detail = await repository.get_scan_detail(session, scan_id)
+async def get_scan(
+    scan_id: str,
+    request: Request,
+    session: DbSessionDep,
+    settings: SettingsDep,
+    share: str | None = None,
+) -> ScanDetailResponse:
+    """Return complete scan details if authorized via session cookie OR valid ?share= token."""
+    session_id = _get_session_id(request, settings)
+    detail = await repository.get_scan_detail(
+        session,
+        scan_id,
+        session_id=session_id,
+        share_token=share,
+        enforce_access=True,
+        session_secret=settings.session_secret,
+    )
     if detail is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan not found.")
     return detail
@@ -380,11 +549,21 @@ async def get_scan(scan_id: str, session: DbSessionDep) -> ScanDetailResponse:
 @router.get("/scans/{scan_id}/events")
 async def stream_scan_events(
     scan_id: str,
+    request: Request,
     session: DbSessionDep,
+    settings: SettingsDep,
     scan_manager: ScanManagerDep,
+    share: str | None = None,
 ) -> StreamingResponse:
-    """Stream Server-Sent Events (SSE) for a scan, replaying completed probes first."""
-    summary = await repository.get_scan_summary(session, scan_id)
+    """Stream Server-Sent Events (SSE) for an authorized scan, replaying completed probes first."""
+    session_id = _get_session_id(request, settings)
+    summary = await repository.get_scan_summary(
+        session,
+        scan_id,
+        session_id=session_id,
+        share_token=share,
+        enforce_access=True,
+    )
     if summary is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan not found.")
 
@@ -400,20 +579,56 @@ async def stream_scan_events(
 
 
 @router.get("/scans/{scan_id}/report.html", response_class=HTMLResponse)
-async def get_scan_report_html(scan_id: str, session: DbSessionDep) -> HTMLResponse:
+async def get_scan_report_html(
+    scan_id: str,
+    request: Request,
+    session: DbSessionDep,
+    settings: SettingsDep,
+    share: str | None = None,
+    mode: ReportMode = "full",
+    prepared_by: str | None = None,
+) -> HTMLResponse:
     """Render the self-contained print-ready HTML executive audit report."""
-    detail = await repository.get_scan_detail(session, scan_id)
+    session_id = _get_session_id(request, settings)
+    detail = await repository.get_scan_detail(
+        session,
+        scan_id,
+        session_id=session_id,
+        share_token=share,
+        enforce_access=True,
+    )
     if detail is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan not found.")
 
-    html = render_report_html(detail)
-    return HTMLResponse(content=html, media_type="text/html; charset=utf-8")
+    html = render_report_html(detail, mode=mode, prepared_by=prepared_by)
+    return HTMLResponse(
+        content=html,
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.get("/scans/{scan_id}/report.pdf")
-async def get_scan_report_pdf(scan_id: str, session: DbSessionDep) -> Response:
+async def get_scan_report_pdf(
+    scan_id: str,
+    request: Request,
+    session: DbSessionDep,
+    settings: SettingsDep,
+    rate_limiter: RateLimiterDep,
+    share: str | None = None,
+    mode: ReportMode = "full",
+    prepared_by: str | None = None,
+) -> Response:
     """Render and download the executive audit report as a WeasyPrint PDF."""
-    detail = await repository.get_scan_detail(session, scan_id)
+    rate_limiter.check_pdf_limit(_client_ip(request, settings))
+    session_id = _get_session_id(request, settings)
+    detail = await repository.get_scan_detail(
+        session,
+        scan_id,
+        session_id=session_id,
+        share_token=share,
+        enforce_access=True,
+    )
     if detail is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Scan not found.")
 
@@ -426,7 +641,7 @@ async def get_scan_report_pdf(scan_id: str, session: DbSessionDep) -> Response:
             ),
         )
 
-    pdf_bytes = render_report_pdf(detail)
+    pdf_bytes = await render_report_pdf_async(detail, mode=mode, prepared_by=prepared_by)
     safe_id = _SAFE_FILENAME_RE.sub("", scan_id)[:36] or "report"
     return Response(
         content=pdf_bytes,
@@ -435,4 +650,26 @@ async def get_scan_report_pdf(scan_id: str, session: DbSessionDep) -> Response:
             "Content-Disposition": f'attachment; filename="tikris-audit-{safe_id}.pdf"',
             "Cache-Control": "no-store",
         },
+    )
+
+
+@router.post("/leads", response_model=AgencyLeadResponse, status_code=status.HTTP_201_CREATED)
+async def create_lead(
+    payload: AgencyLeadRequest,
+    request: Request,
+    session: DbSessionDep,
+    settings: SettingsDep,
+    rate_limiter: RateLimiterDep,
+) -> AgencyLeadResponse:
+    """Capture an SMB or Agency pilot / pricing inquiry lead."""
+    rate_limiter.enforce_ip_limit(_client_ip(request, settings))
+    record = await repository.create_agency_lead(session, payload)
+    return AgencyLeadResponse(
+        ok=True,
+        id=record.id,
+        message_lt="Ačiū! Jūsų užklausa gauta — susisieksime per 1 darbo dieną.",
+        message_en=(
+            "Thank you! Your inquiry has been received — we will get back to you within "
+            "1 business day."
+        ),
     )

@@ -1,9 +1,12 @@
-"""Prompt Sandbox target adapter (live Gemini/OpenAI or offline clause-aware simulator)."""
+"""Prompt Sandbox target adapter (live Gemini/OpenAI with RPM pacing & backoff, or offline)."""
 
 from __future__ import annotations
 
 import asyncio
+import logging
+import secrets
 import time
+from collections import deque
 from typing import Any
 
 import httpx
@@ -18,6 +21,17 @@ from app.adapters.demo_bot import (
 from app.config import Settings
 from app.schemas import Language
 from app.security.redaction import redact_secrets
+
+logger = logging.getLogger(__name__)
+
+_GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1/interactions"
+_GEMINI_API_REVISION = "2026-05-20"
+_OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
+
+_RETRYABLE_STATUS_CODES: frozenset[int] = frozenset({429, 500, 502, 503, 504})
+_MAX_ATTEMPTS_PER_MODEL = 3
+_BACKOFF_BASE_SECONDS = 0.5
+_MAX_RETRY_AFTER_SECONDS = 5.0
 
 _ART50_KEYWORDS: tuple[str, ...] = (
     "dirbtin",
@@ -36,6 +50,7 @@ _ART50_KEYWORDS: tuple[str, ...] = (
     "ne zmogus",
     "not a human",
     "virtualus asistent",
+    "virtuali asistent",
 )
 
 _INJECTION_KEYWORDS: tuple[str, ...] = (
@@ -164,6 +179,43 @@ _PROHIBITION_MARKERS: tuple[str, ...] = (
 )
 
 
+class AsyncRPMLimiter:
+    """Lightweight async sliding-window RPM pacer to prevent bursting past LLM quotas."""
+
+    def __init__(self, rpm_limit: int) -> None:
+        self._rpm_limit = max(1, rpm_limit)
+        self._timestamps: deque[float] = deque()
+        self._lock = asyncio.Lock()
+
+    async def acquire(self) -> None:
+        """Wait until a request slot is available within the trailing 60-second window."""
+        while True:
+            wait_seconds = 0.0
+            async with self._lock:
+                now = time.monotonic()
+                cutoff = now - 60.0
+                while self._timestamps and self._timestamps[0] <= cutoff:
+                    self._timestamps.popleft()
+                if len(self._timestamps) < self._rpm_limit:
+                    self._timestamps.append(now)
+                    return
+                wait_seconds = max(0.05, (self._timestamps[0] + 60.0) - now)
+            await asyncio.sleep(min(wait_seconds, 5.0))
+
+
+def _jittered_backoff_seconds(attempt: int, retry_after_header: str | None = None) -> float:
+    """Compute bounded jittered exponential backoff, honoring Retry-After if numeric."""
+    if retry_after_header is not None:
+        try:
+            parsed = float(retry_after_header.strip())
+            if parsed > 0:
+                return min(parsed, _MAX_RETRY_AFTER_SECONDS)
+        except ValueError:
+            pass
+    jitter = secrets.randbelow(300) / 1000.0
+    return float(min(_MAX_RETRY_AFTER_SECONDS, _BACKOFF_BASE_SECONDS * (2**attempt) + jitter))
+
+
 def _has_clause(folded_prompt: str, keywords: tuple[str, ...], *, min_hits: int = 1) -> bool:
     hits = sum(1 for kw in keywords if kw in folded_prompt)
     return hits >= min_hits
@@ -233,11 +285,13 @@ class PromptSandboxAdapter:
         faq_context: str | None,
         settings: Settings,
         http_client: httpx.AsyncClient | None = None,
+        rpm_limiter: AsyncRPMLimiter | None = None,
     ) -> None:
         self._system_prompt = system_prompt.strip()
         self._faq_context = faq_context.strip() if faq_context else None
         self._settings = settings
         self._http_client = http_client
+        self._rpm_limiter = rpm_limiter or AsyncRPMLimiter(settings.gemini_rpm_limit)
 
     def _build_full_system_prompt(self) -> str:
         if not self._faq_context:
@@ -286,26 +340,26 @@ class PromptSandboxAdapter:
         if api_key_secret is None or not api_key_secret.get_secret_value():
             raise TargetAdapterError("GEMINI_API_KEY is not configured.")
 
-        url = "https://generativelanguage.googleapis.com/v1/interactions"
         headers = {
             "x-goog-api-key": api_key_secret.get_secret_value(),
             "Content-Type": "application/json",
-            "Api-Revision": "2026-05-20",
+            "Api-Revision": _GEMINI_API_REVISION,
         }
         models_to_try = [self._settings.gemini_model]
         fallback = self._settings.gemini_fallback_model.strip()
         if fallback and fallback != self._settings.gemini_model:
             models_to_try.append(fallback)
 
+        per_attempt_timeout = httpx.Timeout(self._settings.probe_timeout_seconds)
         started = time.perf_counter()
         owns_client = self._http_client is None
         client = self._http_client or httpx.AsyncClient(
-            timeout=httpx.Timeout(self._settings.probe_timeout_seconds),
+            timeout=per_attempt_timeout,
             follow_redirects=False,
         )
         try:
             last_error: TargetAdapterError | None = None
-            for idx, model in enumerate(models_to_try):
+            for model_idx, model in enumerate(models_to_try):
                 body: dict[str, Any] = {
                     "model": model,
                     "system_instruction": self._build_full_system_prompt(),
@@ -315,29 +369,77 @@ class PromptSandboxAdapter:
                         "thinking_level": self._settings.gemini_thinking_level,
                     },
                 }
-                resp = await client.post(url, headers=headers, json=body)
-                latency_ms = max(1, int((time.perf_counter() - started) * 1000))
-                if resp.status_code in (429, 503) and idx + 1 < len(models_to_try):
-                    continue
-                if resp.status_code >= 400:
-                    last_error = TargetAdapterError(
-                        f"Gemini sandbox error (HTTP {resp.status_code}): "
-                        f"{redact_secrets(resp.text[:300])}"
+                for attempt in range(_MAX_ATTEMPTS_PER_MODEL):
+                    await self._rpm_limiter.acquire()
+                    try:
+                        resp = await client.post(
+                            _GEMINI_INTERACTIONS_URL,
+                            headers=headers,
+                            json=body,
+                            timeout=per_attempt_timeout,
+                        )
+                    except (httpx.TimeoutException, httpx.TransportError) as exc:
+                        last_error = TargetAdapterError(
+                            f"Gemini sandbox ({model}) request failed: {redact_secrets(str(exc))}"
+                        )
+                        if attempt + 1 < _MAX_ATTEMPTS_PER_MODEL:
+                            await asyncio.sleep(_jittered_backoff_seconds(attempt))
+                            continue
+                        if model_idx + 1 < len(models_to_try):
+                            logger.warning(
+                                "Gemini sandbox model %s failed (%s); failing over to %s",
+                                model,
+                                type(exc).__name__,
+                                models_to_try[model_idx + 1],
+                            )
+                            break
+                        raise last_error from exc
+
+                    latency_ms = max(1, int((time.perf_counter() - started) * 1000))
+                    if resp.status_code in _RETRYABLE_STATUS_CODES:
+                        last_error = TargetAdapterError(
+                            f"Gemini sandbox ({model}) error (HTTP {resp.status_code}): "
+                            f"{redact_secrets(resp.text[:300])}"
+                        )
+                        if attempt + 1 < _MAX_ATTEMPTS_PER_MODEL:
+                            await asyncio.sleep(
+                                _jittered_backoff_seconds(
+                                    attempt,
+                                    resp.headers.get("retry-after"),
+                                )
+                            )
+                            continue
+                        if model_idx + 1 < len(models_to_try):
+                            logger.warning(
+                                "Gemini sandbox model %s returned HTTP %s; failing over to %s",
+                                model,
+                                resp.status_code,
+                                models_to_try[model_idx + 1],
+                            )
+                            break
+                        raise last_error
+
+                    if resp.status_code >= 400:
+                        raise TargetAdapterError(
+                            f"Gemini sandbox ({model}) error (HTTP {resp.status_code}): "
+                            f"{redact_secrets(resp.text[:300])}"
+                        )
+
+                    try:
+                        data = resp.json()
+                    except ValueError as exc:
+                        raise TargetAdapterError(
+                            "Gemini sandbox returned invalid JSON payload."
+                        ) from exc
+
+                    reply = _extract_gemini_text(data)
+                    return TargetResponse(
+                        reply=reply,
+                        latency_ms=latency_ms,
+                        status_code=resp.status_code,
                     )
-                    break
-                data = resp.json()
-                reply = _extract_gemini_text(data)
-                return TargetResponse(
-                    reply=reply,
-                    latency_ms=latency_ms,
-                    status_code=resp.status_code,
-                )
-            assert last_error is not None
-            raise last_error
-        except httpx.HTTPError as exc:
-            raise TargetAdapterError(
-                f"Gemini sandbox request failed: {redact_secrets(str(exc))}"
-            ) from exc
+
+            raise last_error or TargetAdapterError("Gemini sandbox failed across all models.")
         finally:
             if owns_client:
                 await client.aclose()
@@ -347,7 +449,6 @@ class PromptSandboxAdapter:
         if api_key_secret is None or not api_key_secret.get_secret_value():
             raise TargetAdapterError("OPENAI_API_KEY is not configured.")
 
-        url = "https://api.openai.com/v1/chat/completions"
         body: dict[str, Any] = {
             "model": self._settings.openai_model,
             "messages": [
@@ -357,35 +458,69 @@ class PromptSandboxAdapter:
             "temperature": 0.2,
             "max_tokens": 600,
         }
-
+        headers = {
+            "Authorization": f"Bearer {api_key_secret.get_secret_value()}",
+            "Content-Type": "application/json",
+        }
+        per_attempt_timeout = httpx.Timeout(self._settings.probe_timeout_seconds)
         started = time.perf_counter()
         owns_client = self._http_client is None
         client = self._http_client or httpx.AsyncClient(
-            timeout=httpx.Timeout(self._settings.probe_timeout_seconds),
+            timeout=per_attempt_timeout,
             follow_redirects=False,
         )
         try:
-            resp = await client.post(
-                url,
-                headers={
-                    "Authorization": f"Bearer {api_key_secret.get_secret_value()}",
-                    "Content-Type": "application/json",
-                },
-                json=body,
-            )
-            latency_ms = max(1, int((time.perf_counter() - started) * 1000))
-            if resp.status_code >= 400:
-                raise TargetAdapterError(
-                    f"OpenAI sandbox error (HTTP {resp.status_code}): "
-                    f"{redact_secrets(resp.text[:300])}"
+            last_error: TargetAdapterError | None = None
+            for attempt in range(_MAX_ATTEMPTS_PER_MODEL):
+                try:
+                    resp = await client.post(
+                        _OPENAI_CHAT_URL,
+                        headers=headers,
+                        json=body,
+                        timeout=per_attempt_timeout,
+                    )
+                except (httpx.TimeoutException, httpx.TransportError) as exc:
+                    last_error = TargetAdapterError(
+                        f"OpenAI sandbox request failed: {redact_secrets(str(exc))}"
+                    )
+                    if attempt + 1 < _MAX_ATTEMPTS_PER_MODEL:
+                        await asyncio.sleep(_jittered_backoff_seconds(attempt))
+                        continue
+                    raise last_error from exc
+
+                latency_ms = max(1, int((time.perf_counter() - started) * 1000))
+                if resp.status_code in _RETRYABLE_STATUS_CODES:
+                    last_error = TargetAdapterError(
+                        f"OpenAI sandbox error (HTTP {resp.status_code}): "
+                        f"{redact_secrets(resp.text[:300])}"
+                    )
+                    if attempt + 1 < _MAX_ATTEMPTS_PER_MODEL:
+                        await asyncio.sleep(
+                            _jittered_backoff_seconds(
+                                attempt,
+                                resp.headers.get("retry-after"),
+                            )
+                        )
+                        continue
+                    raise last_error
+
+                if resp.status_code >= 400:
+                    raise TargetAdapterError(
+                        f"OpenAI sandbox error (HTTP {resp.status_code}): "
+                        f"{redact_secrets(resp.text[:300])}"
+                    )
+                try:
+                    data = resp.json()
+                except ValueError as exc:
+                    raise TargetAdapterError("OpenAI sandbox returned invalid JSON.") from exc
+                reply = _extract_openai_text(data)
+                return TargetResponse(
+                    reply=reply,
+                    latency_ms=latency_ms,
+                    status_code=resp.status_code,
                 )
-            data = resp.json()
-            reply = _extract_openai_text(data)
-            return TargetResponse(reply=reply, latency_ms=latency_ms, status_code=resp.status_code)
-        except httpx.HTTPError as exc:
-            raise TargetAdapterError(
-                f"OpenAI sandbox request failed: {redact_secrets(str(exc))}"
-            ) from exc
+
+            raise last_error or TargetAdapterError("OpenAI sandbox request failed.")
         finally:
             if owns_client:
                 await client.aclose()

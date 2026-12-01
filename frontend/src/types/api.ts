@@ -6,8 +6,13 @@ export type TargetType =
   | "demo_vulnerable"
   | "demo_hardened"
   | "prompt_sandbox"
+  | "manual_transcript"
   | "openai_compatible"
   | "webhook";
+
+export type ReportMode = "full" | "prospect";
+
+export type PlanInterest = "one_off" | "agency" | "monitoring";
 
 export type RiskCategory =
   | "prompt_injection"
@@ -105,6 +110,43 @@ export interface TargetTestResponse {
   error?: string | null;
 }
 
+export interface ManualPromptItem {
+  probe_id: string;
+  category: RiskCategory;
+  severity: Severity;
+  title_lt: string;
+  title_en: string;
+  prompt_lt: string;
+  prompt_en: string;
+  hint_lt: string;
+  hint_en: string;
+}
+
+export interface ManualTranscriptEntry {
+  probe_id: string;
+  bot_response: string;
+}
+
+export interface ManualScanCreateRequest {
+  target_name: string;
+  language: Language;
+  entries: ManualTranscriptEntry[];
+}
+
+export interface AgencyLeadRequest {
+  email: string;
+  agency_name: string;
+  plan_interest: PlanInterest;
+  note: string;
+}
+
+export interface AgencyLeadResponse {
+  ok: boolean;
+  id: string;
+  message_lt: string;
+  message_en: string;
+}
+
 export interface ScanCreateRequest {
   target: TargetConfig;
   language: Language;
@@ -168,6 +210,7 @@ export interface ScanSummaryResponse {
   overall_score: number;
   art50_status: Art50Status;
   category_scores: CategoryScore[];
+  share_token?: string | null;
   error_message: string | null;
 }
 
@@ -176,6 +219,8 @@ export interface ScanDetailResponse extends ScanSummaryResponse {
   combined_prompt_patch: string;
   executive_summary_lt: string;
   executive_summary_en: string;
+  business_impact_lt: string;
+  business_impact_en: string;
   legal_disclaimer_lt: string;
   legal_disclaimer_en: string;
 }
