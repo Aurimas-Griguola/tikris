@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "0-setup AI chatbot security, quality, and EU AI Act Article 50 audit platform with Lithuanian and smaller EU language Red-Teaming."
 readme = "README.md"
 requires-python = ">=3.14"
-license = { text = "MIT" }
+license = { file = "LICENSE" }
 dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.34.0",
