@@ -1,0 +1,28 @@
+services:
+  tikris:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: tikris
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TIKRIS_ENV: ${TIKRIS_ENV:-production}
+      TIKRIS_DATABASE_URL: ${TIKRIS_DATABASE_URL:-sqlite+aiosqlite:////app/data/tikris.db}
+      TIKRIS_LLM_PROVIDER: ${TIKRIS_LLM_PROVIDER:-auto}
+      TIKRIS_PUBLIC_BASE_URL: ${TIKRIS_PUBLIC_BASE_URL:-http://localhost:8000}
+    volumes:
+      - tikris_data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+
+volumes:
+  tikris_data:

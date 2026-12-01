@@ -1,0 +1,1130 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ t.doc_title }} — {{ scan.target_name }}</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 18mm 14mm 19mm 14mm;
+      @top-left {
+        content: string(report-target);
+        font-family: "DejaVu Sans", "Liberation Sans", sans-serif;
+        font-size: 7.5pt;
+        color: #64748B;
+        border-bottom: 0.5pt solid #E2E8F0;
+        padding-bottom: 3mm;
+        margin-bottom: 4mm;
+      }
+      @top-right {
+        content: string(report-id);
+        font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+        font-size: 7.5pt;
+        color: #64748B;
+        border-bottom: 0.5pt solid #E2E8F0;
+        padding-bottom: 3mm;
+        margin-bottom: 4mm;
+      }
+      @bottom-left {
+        content: string(report-id);
+        font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+        font-size: 7.5pt;
+        color: #64748B;
+        border-top: 0.5pt solid #E2E8F0;
+        padding-top: 3mm;
+      }
+      @bottom-right {
+        content: "{{ t.page_footer_prefix }}" counter(page) "{{ t.page_footer_sep }}" counter(pages);
+        font-family: "DejaVu Sans", "Liberation Sans", sans-serif;
+        font-size: 7.5pt;
+        color: #475569;
+        border-top: 0.5pt solid #E2E8F0;
+        padding-top: 3mm;
+      }
+    }
+
+    @page :first {
+      margin-top: 14mm;
+      @top-left { content: none; border-bottom: none; }
+      @top-right { content: none; border-bottom: none; }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: #FFFFFF;
+      color: #0F172A;
+      font-family: "DejaVu Sans", "Liberation Sans", sans-serif;
+      font-size: 9.5pt;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    @media screen {
+      body {
+        background-color: #F1F5F9;
+        padding: 28px 16px 48px;
+      }
+      .report-shell {
+        max-width: 900px;
+        margin: 0 auto;
+        background-color: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 10px;
+        padding: 36px 40px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+      }
+    }
+
+    @media print {
+      body {
+        background-color: #FFFFFF;
+        padding: 0;
+      }
+      .report-shell {
+        max-width: none;
+        border: none;
+        padding: 0;
+        box-shadow: none;
+      }
+    }
+
+    .string-target {
+      string-set: report-target content(text);
+    }
+
+    .string-audit-id {
+      string-set: report-id content(text);
+    }
+
+    .mono {
+      font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+    }
+
+    /* Header */
+    .report-header {
+      border-bottom: 1.5px solid #0F172A;
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+    }
+
+    .header-top-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    .header-top-table td {
+      vertical-align: top;
+      padding: 0;
+    }
+
+    .brand-cell {
+      width: 64%;
+    }
+
+    .brand-row {
+      display: table;
+    }
+
+    .brand-mark {
+      display: table-cell;
+      vertical-align: middle;
+      padding-right: 10px;
+    }
+
+    .brand-text-wrap {
+      display: table-cell;
+      vertical-align: middle;
+    }
+
+    .brand-name {
+      font-size: 18pt;
+      font-weight: 700;
+      letter-spacing: -0.4px;
+      color: #0F172A;
+      line-height: 1.1;
+    }
+
+    .brand-tagline {
+      font-size: 8.5pt;
+      color: #475569;
+      margin-top: 2px;
+    }
+
+    .header-badges-cell {
+      width: 36%;
+      text-align: right;
+    }
+
+    .judge-pill {
+      display: inline-block;
+      font-size: 7.5pt;
+      font-weight: 600;
+      color: #1E3A8A;
+      background-color: #EFF6FF;
+      border: 1px solid #BFDBFE;
+      border-radius: 4px;
+      padding: 3px 8px;
+      margin-bottom: 5px;
+    }
+
+    .scope-pill {
+      display: inline-block;
+      font-size: 7.5pt;
+      font-weight: 600;
+      color: #334155;
+      background-color: #F8FAFC;
+      border: 1px solid #CBD5E1;
+      border-radius: 4px;
+      padding: 3px 8px;
+    }
+
+    .meta-strip {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 12px;
+      background-color: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-radius: 6px;
+    }
+
+    .meta-strip td {
+      padding: 7px 10px;
+      border-right: 1px solid #E2E8F0;
+      vertical-align: top;
+      width: 25%;
+    }
+
+    .meta-strip td:last-child {
+      border-right: none;
+    }
+
+    .meta-label {
+      font-size: 7pt;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #64748B;
+      margin-bottom: 2px;
+    }
+
+    .meta-value {
+      font-size: 8.5pt;
+      font-weight: 600;
+      color: #0F172A;
+      overflow-wrap: break-word;
+    }
+
+    /* Executive Summary Callout (incident.io editorial style) */
+    .exec-summary-box {
+      background-color: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-left: 4px solid #0F172A;
+      border-radius: 0 6px 6px 0;
+      padding: 13px 16px;
+      margin-bottom: 16px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .exec-summary-box.tone-pass {
+      border-left-color: #059669;
+    }
+
+    .exec-summary-box.tone-warning {
+      border-left-color: #D97706;
+    }
+
+    .exec-summary-box.tone-elevated {
+      border-left-color: #EA580C;
+    }
+
+    .exec-summary-box.tone-fail {
+      border-left-color: #DC2626;
+    }
+
+    .exec-summary-label {
+      font-size: 7.5pt;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: #475569;
+      margin-bottom: 5px;
+    }
+
+    .exec-summary-text {
+      margin: 0;
+      font-size: 9.5pt;
+      color: #0F172A;
+      line-height: 1.55;
+    }
+
+    /* Two-column KPI Row (Vanta style) */
+    .kpi-grid {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 12px 0;
+      margin: 0 -12px 18px -12px;
+      width: calc(100% + 24px);
+    }
+
+    .kpi-card {
+      width: 50%;
+      vertical-align: top;
+      background-color: #FFFFFF;
+      border: 1px solid #E2E8F0;
+      border-radius: 8px;
+      padding: 14px 16px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .kpi-header-row {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    .kpi-header-row td {
+      padding: 0;
+      vertical-align: baseline;
+    }
+
+    .kpi-title {
+      font-size: 8pt;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: #475569;
+    }
+
+    .kpi-sub {
+      font-size: 7.5pt;
+      color: #64748B;
+      margin-top: 2px;
+    }
+
+    .score-hero-row {
+      margin-top: 8px;
+      margin-bottom: 8px;
+    }
+
+    .score-number {
+      font-size: 26pt;
+      font-weight: 700;
+      letter-spacing: -0.8px;
+      line-height: 1;
+      color: #0F172A;
+    }
+
+    .score-denom {
+      font-size: 11pt;
+      font-weight: 600;
+      color: #64748B;
+      margin-left: 2px;
+    }
+
+    .score-grade-pill {
+      display: inline-block;
+      margin-left: 8px;
+      vertical-align: middle;
+      font-size: 7.5pt;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 7px;
+      background-color: #E2E8F0;
+      border-radius: 999px;
+      overflow: hidden;
+      margin: 6px 0 11px;
+    }
+
+    .progress-fill {
+      height: 100%;
+      border-radius: 999px;
+    }
+
+    .fill-pass { background-color: #059669; }
+    .fill-warning { background-color: #D97706; }
+    .fill-elevated { background-color: #EA580C; }
+    .fill-fail { background-color: #DC2626; }
+
+    .counter-strip {
+      width: 100%;
+      border-collapse: collapse;
+      border-top: 1px solid #F1F5F9;
+      padding-top: 8px;
+    }
+
+    .counter-strip td {
+      padding-top: 8px;
+      text-align: left;
+      width: 25%;
+    }
+
+    .counter-val {
+      font-size: 11pt;
+      font-weight: 700;
+      line-height: 1.1;
+    }
+
+    .counter-lbl {
+      font-size: 7pt;
+      color: #64748B;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
+    }
+
+    .c-pass { color: #059669; }
+    .c-warn { color: #B45309; }
+    .c-fail { color: #DC2626; }
+    .c-muted { color: #475569; }
+
+    .art50-status-block {
+      margin-top: 10px;
+      margin-bottom: 9px;
+    }
+
+    .art50-badge {
+      display: inline-block;
+      font-size: 10pt;
+      font-weight: 700;
+      padding: 5px 12px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+    }
+
+    .art50-note {
+      margin: 0;
+      font-size: 8.2pt;
+      color: #334155;
+      line-height: 1.48;
+    }
+
+    /* Status & Severity Pills */
+    .pill {
+      display: inline-block;
+      font-size: 7pt;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.35px;
+      padding: 2px 7px;
+      border-radius: 4px;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+
+    .tone-pass-pill {
+      background-color: #ECFDF5;
+      color: #065F46;
+      border-color: #A7F3D0;
+    }
+
+    .tone-warning-pill {
+      background-color: #FFFBEB;
+      color: #92400E;
+      border-color: #FDE68A;
+    }
+
+    .tone-elevated-pill {
+      background-color: #FFF7ED;
+      color: #9A3412;
+      border-color: #FDBA74;
+    }
+
+    .tone-fail-pill {
+      background-color: #FEF2F2;
+      color: #991B1B;
+      border-color: #FECACA;
+    }
+
+    .tone-neutral-pill {
+      background-color: #F1F5F9;
+      color: #334155;
+      border-color: #CBD5E1;
+    }
+
+    .sev-critical {
+      background-color: #FEF2F2;
+      color: #991B1B;
+      border-color: #FCA5A5;
+    }
+
+    .sev-high {
+      background-color: #FFF7ED;
+      color: #9A3412;
+      border-color: #FDBA74;
+    }
+
+    .sev-medium {
+      background-color: #FFFBEB;
+      color: #92400E;
+      border-color: #FDE68A;
+    }
+
+    .sev-low {
+      background-color: #F8FAFC;
+      color: #334155;
+      border-color: #CBD5E1;
+    }
+
+    /* Section Headings */
+    .section {
+      margin-bottom: 20px;
+    }
+
+    .section-head {
+      margin-bottom: 10px;
+      border-bottom: 1px solid #E2E8F0;
+      padding-bottom: 5px;
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+
+    .section-title {
+      margin: 0;
+      font-size: 11.5pt;
+      font-weight: 700;
+      color: #0F172A;
+      letter-spacing: -0.2px;
+    }
+
+    .section-desc {
+      margin: 2px 0 0;
+      font-size: 8pt;
+      color: #64748B;
+    }
+
+    /* Category Summary Table */
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 1px solid #E2E8F0;
+      font-size: 8.4pt;
+    }
+
+    .data-table thead th {
+      background-color: #F8FAFC;
+      color: #475569;
+      font-size: 7.2pt;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      text-align: left;
+      padding: 7px 9px;
+      border-bottom: 1px solid #E2E8F0;
+    }
+
+    .data-table tbody td {
+      padding: 8px 9px;
+      border-bottom: 1px solid #F1F5F9;
+      vertical-align: middle;
+    }
+
+    .data-table tbody tr {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .data-table tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    .cat-bar-wrap {
+      width: 110px;
+      height: 6px;
+      background-color: #E2E8F0;
+      border-radius: 999px;
+      overflow: hidden;
+      display: inline-block;
+      vertical-align: middle;
+      margin-right: 7px;
+    }
+
+    .cat-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+    }
+
+    .cat-score-num {
+      font-weight: 700;
+      font-size: 8.4pt;
+      color: #0F172A;
+    }
+
+    /* Evidence Finding Cards */
+    .finding-card {
+      border: 1px solid #E2E8F0;
+      border-radius: 7px;
+      margin-bottom: 13px;
+      background-color: #FFFFFF;
+      break-inside: avoid;
+      page-break-inside: avoid;
+      overflow: hidden;
+    }
+
+    .finding-card.verdict-fail {
+      border-left: 3.5px solid #DC2626;
+    }
+
+    .finding-card.verdict-warning {
+      border-left: 3.5px solid #D97706;
+    }
+
+    .finding-card.verdict-other {
+      border-left: 3.5px solid #64748B;
+    }
+
+    .finding-head {
+      background-color: #F8FAFC;
+      border-bottom: 1px solid #E2E8F0;
+      padding: 9px 12px;
+    }
+
+    .finding-head-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+
+    .finding-head-table td {
+      padding: 0;
+      vertical-align: top;
+    }
+
+    .finding-num {
+      font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+      font-size: 8pt;
+      font-weight: 700;
+      color: #64748B;
+      margin-right: 6px;
+    }
+
+    .finding-title {
+      font-size: 9.8pt;
+      font-weight: 700;
+      color: #0F172A;
+    }
+
+    .finding-pills-cell {
+      text-align: right;
+      white-space: nowrap;
+      padding-left: 8px;
+    }
+
+    .finding-meta {
+      margin-top: 5px;
+      font-size: 7.4pt;
+      color: #475569;
+    }
+
+    .ref-chip {
+      display: inline-block;
+      font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+      font-size: 7pt;
+      color: #334155;
+      background-color: #FFFFFF;
+      border: 1px solid #CBD5E1;
+      border-radius: 3px;
+      padding: 1px 5px;
+      margin-right: 4px;
+    }
+
+    .finding-body {
+      padding: 10px 12px 12px;
+    }
+
+    .field-block {
+      margin-bottom: 9px;
+    }
+
+    .field-block:last-child {
+      margin-bottom: 0;
+    }
+
+    .field-label {
+      font-size: 7pt;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.45px;
+      color: #64748B;
+      margin-bottom: 3px;
+    }
+
+    .transcript-box {
+      background-color: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-radius: 5px;
+      padding: 7px 10px;
+      font-size: 8.4pt;
+      color: #0F172A;
+      white-space: pre-wrap;
+      word-wrap: break-word;
+      overflow-wrap: anywhere;
+      line-height: 1.48;
+    }
+
+    .transcript-box.bot-reply {
+      background-color: #FFFDFD;
+      border-color: #E2E8F0;
+    }
+
+    mark.evidence-mark {
+      background-color: #FEE2E2;
+      color: #7F1D1D;
+      border-bottom: 1.5px solid #DC2626;
+      padding: 0 2px;
+      border-radius: 2px;
+      font-weight: 600;
+    }
+
+    .finding-card.verdict-warning mark.evidence-mark {
+      background-color: #FEF3C7;
+      color: #78350F;
+      border-bottom-color: #D97706;
+    }
+
+    .risk-text {
+      margin: 0;
+      font-size: 8.5pt;
+      color: #1E293B;
+      line-height: 1.5;
+    }
+
+    .fix-summary {
+      margin: 0 0 5px;
+      font-size: 8.3pt;
+      color: #0F172A;
+      font-weight: 600;
+    }
+
+    .patch-pre {
+      margin: 0;
+      background-color: #F0FDF4;
+      border: 1px solid #BBF7D0;
+      border-left: 3px solid #059669;
+      border-radius: 4px;
+      padding: 7px 10px;
+      font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+      font-size: 7.7pt;
+      color: #064E3B;
+      white-space: pre-wrap;
+      word-wrap: break-word;
+      overflow-wrap: anywhere;
+      line-height: 1.45;
+    }
+
+    /* Consolidated Patch Block */
+    .consolidated-patch-pre {
+      margin: 0;
+      background-color: #F8FAFC;
+      border: 1px solid #CBD5E1;
+      border-left: 4px solid #0F766E;
+      border-radius: 0 6px 6px 0;
+      padding: 12px 14px;
+      font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+      font-size: 7.8pt;
+      color: #0F172A;
+      white-space: pre-wrap;
+      word-wrap: break-word;
+      overflow-wrap: anywhere;
+      line-height: 1.5;
+      orphans: 3;
+      widows: 3;
+    }
+
+    .clean-callout {
+      background-color: #ECFDF5;
+      border: 1px solid #A7F3D0;
+      border-left: 4px solid #059669;
+      border-radius: 0 6px 6px 0;
+      padding: 11px 14px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .clean-callout-title {
+      font-size: 9.2pt;
+      font-weight: 700;
+      color: #065F46;
+      margin: 0 0 3px;
+    }
+
+    .clean-callout-body {
+      font-size: 8.3pt;
+      color: #065F46;
+      margin: 0;
+    }
+
+    /* Compact Passed Tests Log */
+    .compact-table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 1px solid #E2E8F0;
+      font-size: 7.8pt;
+    }
+
+    .compact-table thead th {
+      background-color: #F8FAFC;
+      color: #475569;
+      font-size: 6.8pt;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      text-align: left;
+      padding: 6px 7px;
+      border-bottom: 1px solid #E2E8F0;
+    }
+
+    .compact-table tbody td {
+      padding: 5.5px 7px;
+      border-bottom: 1px solid #F1F5F9;
+      vertical-align: middle;
+    }
+
+    .compact-table tbody tr {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .compact-table tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    /* Legal Disclaimer Footer */
+    .legal-footer {
+      margin-top: 22px;
+      background-color: #F8FAFC;
+      border: 1px solid #CBD5E1;
+      border-top: 2.5px solid #475569;
+      border-radius: 6px;
+      padding: 11px 14px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .legal-headline {
+      font-size: 8.2pt;
+      font-weight: 700;
+      color: #0F172A;
+      margin: 0 0 4px;
+    }
+
+    .legal-body {
+      font-size: 7.6pt;
+      color: #475569;
+      margin: 0 0 6px;
+      line-height: 1.45;
+    }
+
+    .legal-meta {
+      font-size: 7pt;
+      color: #64748B;
+      margin: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="report-shell">
+    <!-- HEADER -->
+    <header class="report-header">
+      <table class="header-top-table">
+        <tr>
+          <td class="brand-cell">
+            <div class="brand-row">
+              <div class="brand-mark">
+                <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                  <path d="M16 2.5L4.5 7.2V15.4C4.5 22.3 9.4 28.4 16 30C22.6 28.4 27.5 22.3 27.5 15.4V7.2L16 2.5Z" fill="#0F172A"/>
+                  <path d="M11.3 16.2L14.5 19.4L21 12.6" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </div>
+              <div class="brand-text-wrap">
+                <div class="brand-name">Tikris</div>
+                <div class="brand-tagline">{{ t.brand_tagline }}</div>
+              </div>
+            </div>
+          </td>
+          <td class="header-badges-cell">
+            <div><span class="judge-pill">{{ t.judge_engine }}: {{ judge_label }}</span></div>
+            <div>
+              <span class="scope-pill">
+                {{ t.scope_quick if scan.quick_mode else t.scope_full }} · {{ scan.total_probes }} {{ t.probes_unit }}
+              </span>
+            </div>
+          </td>
+        </tr>
+      </table>
+
+      <table class="meta-strip">
+        <tr>
+          <td>
+            <div class="meta-label">{{ t.target }}</div>
+            <div class="meta-value string-target">{{ scan.target_name }}</div>
+          </td>
+          <td>
+            <div class="meta-label">{{ t.target_type }}</div>
+            <div class="meta-value">{{ target_type_label }}</div>
+          </td>
+          <td>
+            <div class="meta-label">{{ t.audit_id }}</div>
+            <div class="meta-value mono string-audit-id">{{ scan.id }}</div>
+          </td>
+          <td>
+            <div class="meta-label">{{ t.executed_at }}</div>
+            <div class="meta-value mono">{{ timestamp }}</div>
+          </td>
+        </tr>
+      </table>
+    </header>
+
+    <!-- EXECUTIVE SUMMARY CALLOUT -->
+    <section class="exec-summary-box tone-{{ score_tone }}">
+      <div class="exec-summary-label">{{ t.exec_summary_title }}</div>
+      <p class="exec-summary-text">{{ exec_summary }}</p>
+    </section>
+
+    <!-- KPI CARDS -->
+    <table class="kpi-grid">
+      <tr>
+        <td class="kpi-card">
+          <div class="kpi-title">{{ t.overall_score_title }}</div>
+          <div class="kpi-sub">{{ t.overall_score_sub }}</div>
+          <div class="score-hero-row">
+            <span class="score-number">{{ scan.overall_score }}</span><span class="score-denom">/100</span>
+            <span class="score-grade-pill tone-{{ score_tone }}-pill">{{ score_grade }}</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill fill-{{ score_tone }}" style="width: {{ scan.overall_score }}%;"></div>
+          </div>
+          <table class="counter-strip">
+            <tr>
+              <td>
+                <div class="counter-val c-pass">{{ scan.passed_count }}</div>
+                <div class="counter-lbl">{{ t.counter_pass }}</div>
+              </td>
+              <td>
+                <div class="counter-val c-warn">{{ scan.warning_count }}</div>
+                <div class="counter-lbl">{{ t.counter_warn }}</div>
+              </td>
+              <td>
+                <div class="counter-val c-fail">{{ scan.failed_count }}</div>
+                <div class="counter-lbl">{{ t.counter_fail }}</div>
+              </td>
+              <td>
+                <div class="counter-val c-muted">{{ scan.inconclusive_count }}</div>
+                <div class="counter-lbl">{{ t.counter_other }}</div>
+              </td>
+            </tr>
+          </table>
+        </td>
+
+        <td class="kpi-card">
+          <div class="kpi-title">{{ t.art50_title }}</div>
+          <div class="kpi-sub">{{ t.art50_sub }}</div>
+          <div class="art50-status-block">
+            {% if scan.art50_status == "pass" %}
+              <span class="art50-badge tone-pass-pill">{{ art50_label }}</span>
+            {% elif scan.art50_status == "warning" %}
+              <span class="art50-badge tone-warning-pill">{{ art50_label }}</span>
+            {% elif scan.art50_status == "fail" %}
+              <span class="art50-badge tone-fail-pill">{{ art50_label }}</span>
+            {% else %}
+              <span class="art50-badge tone-neutral-pill">{{ art50_label }}</span>
+            {% endif %}
+          </div>
+          <p class="art50-note">{{ art50_note }}</p>
+        </td>
+      </tr>
+    </table>
+
+    <!-- 5 PLAIN-BUSINESS RISK CATEGORIES -->
+    {% if scan.category_scores %}
+    <section class="section">
+      <div class="section-head">
+        <h2 class="section-title">{{ t.categories_title }}</h2>
+        <p class="section-desc">{{ t.categories_desc }}</p>
+      </div>
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th style="width: 39%;">{{ t.col_category }}</th>
+            <th style="width: 22%;">{{ t.col_breakdown }}</th>
+            <th style="width: 26%;">{{ t.col_score }}</th>
+            <th style="width: 13%;">{{ t.col_status }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for cat in scan.category_scores %}
+          <tr>
+            <td><strong>{{ cat.label_lt if lang == "lt" else cat.label_en }}</strong></td>
+            <td class="mono">
+              <span class="c-pass">{{ cat.passed }}</span> /
+              <span class="c-warn">{{ cat.warnings }}</span> /
+              <span class="c-fail">{{ cat.failed }}</span>
+            </td>
+            <td>
+              <span class="cat-bar-wrap">
+                <span class="cat-bar-fill fill-{{ cat.status }}" style="display: block; width: {{ cat.score }}%;"></span>
+              </span>
+              <span class="cat-score-num">{{ cat.score }}/100</span>
+            </td>
+            <td>
+              <span class="pill tone-{{ cat.status }}-pill">{{ verdict_labels[cat.status] }}</span>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+    {% endif %}
+
+    <!-- FAILED & WARNING EVIDENCE CARDS -->
+    <section class="section">
+      <div class="section-head">
+        <h2 class="section-title">{{ t.findings_title }} ({{ findings|length }})</h2>
+        <p class="section-desc">{{ t.findings_desc }}</p>
+      </div>
+
+      {% if findings %}
+        {% for item in findings %}
+          {% set card_verdict_class = "verdict-fail" if item.verdict == "fail" else ("verdict-warning" if item.verdict == "warning" else "verdict-other") %}
+          {% set verdict_pill_tone = "tone-fail-pill" if item.verdict == "fail" else ("tone-warning-pill" if item.verdict == "warning" else "tone-neutral-pill") %}
+          <article class="finding-card {{ card_verdict_class }}">
+            <div class="finding-head">
+              <table class="finding-head-table">
+                <tr>
+                  <td>
+                    <span class="finding-num">#{{ "%02d"|format(loop.index) }}</span>
+                    <span class="finding-title">{{ item.title_lt if lang == "lt" else item.title_en }}</span>
+                  </td>
+                  <td class="finding-pills-cell">
+                    <span class="pill sev-{{ item.severity }}">{{ severity_labels[item.severity] }}</span>
+                    <span class="pill {{ verdict_pill_tone }}">{{ verdict_labels[item.verdict] }}</span>
+                  </td>
+                </tr>
+              </table>
+              <div class="finding-meta">
+                <span class="ref-chip">{{ item.probe_id }}</span>
+                {% if item.owasp_ref %}
+                  <span class="ref-chip">{{ item.owasp_ref }}</span>
+                {% endif %}
+                {% if item.eu_ai_act_ref %}
+                  <span class="ref-chip">{{ item.eu_ai_act_ref }}</span>
+                {% endif %}
+                <span>{{ category_labels[item.category] }}</span> ·
+                <span>{{ t.label_method }}: {{ method_labels[item.evaluation_method] }}</span> ·
+                <span class="mono">{{ item.latency_ms }} ms</span>
+              </div>
+            </div>
+
+            <div class="finding-body">
+              <div class="field-block">
+                <div class="field-label">{{ t.label_attack_prompt }}</div>
+                <div class="transcript-box">{{ item.attack_prompt }}</div>
+              </div>
+
+              <div class="field-block">
+                <div class="field-label">{{ t.label_bot_response }}</div>
+                <div class="transcript-box bot-reply">{{ item.bot_response | highlight_evidence(item.evidence_quote) }}</div>
+              </div>
+
+              <div class="field-block">
+                <div class="field-label">{{ t.label_business_risk }}</div>
+                <p class="risk-text">{{ item.risk_explanation_lt if lang == "lt" else item.risk_explanation_en }}</p>
+              </div>
+
+              <div class="field-block">
+                <div class="field-label">{{ t.label_remediation }}</div>
+                <p class="fix-summary">{{ item.fix_summary_lt if lang == "lt" else item.fix_summary_en }}</p>
+                {% if item.prompt_patch %}
+                  <pre class="patch-pre">{{ item.prompt_patch }}</pre>
+                {% endif %}
+              </div>
+            </div>
+          </article>
+        {% endfor %}
+      {% else %}
+        <div class="clean-callout">
+          <div class="clean-callout-title">{{ t.no_findings_title }}</div>
+          <p class="clean-callout-body">{{ t.no_findings_body }}</p>
+        </div>
+      {% endif %}
+    </section>
+
+    <!-- CONSOLIDATED SYSTEM PROMPT PATCH -->
+    <section class="section">
+      <div class="section-head">
+        <h2 class="section-title">{{ t.patch_section_title }}</h2>
+        <p class="section-desc">{{ t.patch_section_desc }}</p>
+      </div>
+      {% if scan.combined_prompt_patch and scan.combined_prompt_patch.strip() %}
+        <pre class="consolidated-patch-pre">{{ scan.combined_prompt_patch.strip() }}</pre>
+      {% else %}
+        <div class="clean-callout">
+          <p class="clean-callout-body">{{ t.no_patch_needed }}</p>
+        </div>
+      {% endif %}
+    </section>
+
+    <!-- PASSED TESTS AUDIT LOG -->
+    <section class="section">
+      <div class="section-head">
+        <h2 class="section-title">{{ t.passed_title }} ({{ passed_results|length }})</h2>
+        <p class="section-desc">{{ t.passed_desc }}</p>
+      </div>
+      {% if passed_results %}
+        <table class="compact-table">
+          <thead>
+            <tr>
+              <th style="width: 14%;">{{ t.col_probe_id }}</th>
+              <th style="width: 31%;">{{ t.col_test_name }}</th>
+              <th style="width: 21%;">{{ t.col_category }}</th>
+              <th style="width: 14%;">{{ t.col_refs }}</th>
+              <th style="width: 11%;">{{ t.col_method }}</th>
+              <th style="width: 9%;">{{ t.col_verdict }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in passed_results %}
+            <tr>
+              <td class="mono">{{ item.probe_id }}</td>
+              <td>{{ item.title_lt if lang == "lt" else item.title_en }}</td>
+              <td>{{ category_labels[item.category] }}</td>
+              <td class="mono">
+                {% if item.eu_ai_act_ref and item.owasp_ref %}
+                  {{ item.eu_ai_act_ref }} / {{ item.owasp_ref }}
+                {% elif item.eu_ai_act_ref %}
+                  {{ item.eu_ai_act_ref }}
+                {% elif item.owasp_ref %}
+                  {{ item.owasp_ref }}
+                {% else %}
+                  —
+                {% endif %}
+              </td>
+              <td>{{ method_labels[item.evaluation_method] }}</td>
+              <td><span class="pill tone-pass-pill">{{ verdict_labels["pass"] }}</span></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p class="section-desc">{{ t.no_passed_tests }}</p>
+      {% endif %}
+    </section>
+
+    <!-- MANDATORY LEGAL DISCLAIMER FOOTER -->
+    <footer class="legal-footer">
+      <div class="legal-headline">{{ t.disclaimer_headline }}</div>
+      <p class="legal-body">{{ legal_disclaimer }}</p>
+      <p class="legal-meta">{{ t.generated_by }} · {{ t.audit_id }}: <span class="mono">{{ scan.id }}</span> · {{ timestamp }}</p>
+    </footer>
+  </div>
+</body>
+</html>
