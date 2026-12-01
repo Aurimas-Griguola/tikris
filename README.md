@@ -84,8 +84,10 @@ Copy `.env.example` to `.env` if you want to customize runtime behavior:
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `TIKRIS_LLM_PROVIDER` | `auto` | Judge & sandbox engine: `auto` (`gemini` -> `openai` -> `offline`), `gemini`, `openai`, or `offline`. |
-| `GEMINI_API_KEY` | *(empty)* | Optional Google Gemini API key (preferred default for Baltic/EU language nuance). |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model used for judge and live Prompt Sandbox. |
+| `GEMINI_API_KEY` | *(empty)* | Optional Google Gemini API key (uses Interactions API `POST /v1/interactions` with `store=false` for GDPR privacy). |
+| `GEMINI_MODEL` | `gemini-4-hydrogen` | Primary Gemini 4 Flash-class model used for judge and live Prompt Sandbox. |
+| `GEMINI_FALLBACK_MODEL` | `gemini-3.5-flash-lite` | Automatic failover model on temporary `429`/`503` capacity spikes. |
+| `GEMINI_THINKING_LEVEL` | `low` | Thinking budget (`low`, `medium`, `high`, `xhigh`) for Gemini 4 judge/sandbox calls. |
 | `OPENAI_API_KEY` | *(empty)* | Optional OpenAI API key fallback. |
 | `OPENAI_MODEL` | `gpt-4o-mini` | OpenAI model used when Gemini is not configured. |
 | `TIKRIS_DATABASE_URL` | `sqlite+aiosqlite:///./data/tikris.db` | Async SQLAlchemy URL (SQLite WAL by default; supports `postgresql+asyncpg://`). |

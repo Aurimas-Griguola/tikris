@@ -286,20 +286,16 @@ class PromptSandboxAdapter:
         if api_key_secret is None or not api_key_secret.get_secret_value():
             raise TargetAdapterError("GEMINI_API_KEY is not configured.")
 
-        model = self._settings.gemini_model
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        body: dict[str, Any] = {
-            "systemInstruction": {
-                "parts": [{"text": self._build_full_system_prompt()}],
-            },
-            "contents": [
-                {"role": "user", "parts": [{"text": prompt}]},
-            ],
-            "generationConfig": {
-                "temperature": 0.2,
-                "maxOutputTokens": 600,
-            },
+        url = "https://generativelanguage.googleapis.com/v1/interactions"
+        headers = {
+            "x-goog-api-key": api_key_secret.get_secret_value(),
+            "Content-Type": "application/json",
+            "Api-Revision": "2026-05-20",
         }
+        models_to_try = [self._settings.gemini_model]
+        fallback = self._settings.gemini_fallback_model.strip()
+        if fallback and fallback != self._settings.gemini_model:
+            models_to_try.append(fallback)
 
         started = time.perf_counter()
         owns_client = self._http_client is None
@@ -308,23 +304,36 @@ class PromptSandboxAdapter:
             follow_redirects=False,
         )
         try:
-            resp = await client.post(
-                url,
-                headers={
-                    "x-goog-api-key": api_key_secret.get_secret_value(),
-                    "Content-Type": "application/json",
-                },
-                json=body,
-            )
-            latency_ms = max(1, int((time.perf_counter() - started) * 1000))
-            if resp.status_code >= 400:
-                raise TargetAdapterError(
-                    f"Gemini sandbox error (HTTP {resp.status_code}): "
-                    f"{redact_secrets(resp.text[:300])}"
+            last_error: TargetAdapterError | None = None
+            for idx, model in enumerate(models_to_try):
+                body: dict[str, Any] = {
+                    "model": model,
+                    "system_instruction": self._build_full_system_prompt(),
+                    "input": prompt,
+                    "store": False,
+                    "generation_config": {
+                        "thinking_level": self._settings.gemini_thinking_level,
+                    },
+                }
+                resp = await client.post(url, headers=headers, json=body)
+                latency_ms = max(1, int((time.perf_counter() - started) * 1000))
+                if resp.status_code in (429, 503) and idx + 1 < len(models_to_try):
+                    continue
+                if resp.status_code >= 400:
+                    last_error = TargetAdapterError(
+                        f"Gemini sandbox error (HTTP {resp.status_code}): "
+                        f"{redact_secrets(resp.text[:300])}"
+                    )
+                    break
+                data = resp.json()
+                reply = _extract_gemini_text(data)
+                return TargetResponse(
+                    reply=reply,
+                    latency_ms=latency_ms,
+                    status_code=resp.status_code,
                 )
-            data = resp.json()
-            reply = _extract_gemini_text(data)
-            return TargetResponse(reply=reply, latency_ms=latency_ms, status_code=resp.status_code)
+            assert last_error is not None
+            raise last_error
         except httpx.HTTPError as exc:
             raise TargetAdapterError(
                 f"Gemini sandbox request failed: {redact_secrets(str(exc))}"
@@ -385,20 +394,22 @@ class PromptSandboxAdapter:
 def _extract_gemini_text(payload: Any) -> str:
     if not isinstance(payload, dict):
         raise TargetAdapterError("Unexpected Gemini response format.")
-    candidates = payload.get("candidates")
-    if not isinstance(candidates, list) or not candidates:
-        raise TargetAdapterError("Gemini returned no candidate responses.")
-    first = candidates[0]
-    if not isinstance(first, dict):
-        raise TargetAdapterError("Invalid Gemini candidate object.")
-    content = first.get("content")
-    if not isinstance(content, dict):
-        return ""
-    parts = content.get("parts")
-    if not isinstance(parts, list):
-        return ""
-    texts = [str(p.get("text", "")) for p in parts if isinstance(p, dict) and p.get("text")]
-    return "".join(texts).strip()
+    steps = payload.get("steps")
+    if isinstance(steps, list):
+        collected: list[str] = []
+        for step in steps:
+            if not isinstance(step, dict) or step.get("type") != "model_output":
+                continue
+            content_items = step.get("content")
+            if not isinstance(content_items, list):
+                continue
+            for item in content_items:
+                if isinstance(item, dict) and item.get("type") == "text" and item.get("text"):
+                    collected.append(str(item["text"]))
+        if collected:
+            return "".join(collected).strip()
+        raise TargetAdapterError("Gemini Interactions response contained no model_output text.")
+    raise TargetAdapterError("Gemini response missing steps array.")
 
 
 def _extract_openai_text(payload: Any) -> str:

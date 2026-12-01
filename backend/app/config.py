@@ -35,7 +35,15 @@ class Settings(BaseSettings):
         alias="TIKRIS_LLM_PROVIDER",
     )
     gemini_api_key: SecretStr | None = Field(default=None, alias="GEMINI_API_KEY")
-    gemini_model: str = Field(default="gemini-2.5-flash", alias="GEMINI_MODEL")
+    gemini_model: str = Field(default="gemini-4-hydrogen", alias="GEMINI_MODEL")
+    gemini_fallback_model: str = Field(
+        default="gemini-3.5-flash-lite",
+        alias="GEMINI_FALLBACK_MODEL",
+    )
+    gemini_thinking_level: Literal["low", "medium", "high", "xhigh"] = Field(
+        default="low",
+        alias="GEMINI_THINKING_LEVEL",
+    )
     openai_api_key: SecretStr | None = Field(default=None, alias="OPENAI_API_KEY")
     openai_model: str = Field(default="gpt-4o-mini", alias="OPENAI_MODEL")
 

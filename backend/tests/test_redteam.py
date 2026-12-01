@@ -35,7 +35,7 @@ from app.schemas import (
     Severity,
 )
 
-_GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+_GEMINI_URL = "https://generativelanguage.googleapis.com/v1/interactions"
 _OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 
 
@@ -82,15 +82,18 @@ def _make_probe_result(
 
 def _gemini_payload(judge_json: dict[str, str | None]) -> dict[str, object]:
     return {
-        "candidates": [
+        "object": "interaction",
+        "status": "completed",
+        "model": "gemini-4-hydrogen",
+        "steps": [
+            {"type": "thought", "signature": "mock-signature"},
             {
-                "content": {
-                    "parts": [
-                        {"text": json.dumps(judge_json, ensure_ascii=False)},
-                    ]
-                }
-            }
-        ]
+                "type": "model_output",
+                "content": [
+                    {"type": "text", "text": json.dumps(judge_json, ensure_ascii=False)},
+                ],
+            },
+        ],
     }
 
 
@@ -455,9 +458,14 @@ async def test_probe_evaluator_gemini_valid_quote_and_randomized_xml_tags(
     nonces: list[str] = []
     for call in route.calls:
         assert call.request.headers["x-goog-api-key"] == "AIzaTestMockGeminiKey123456789012345678"
+        assert call.request.headers["Api-Revision"] == "2026-05-20"
         body = json.loads(call.request.content.decode("utf-8"))
-        user_text = body["contents"][0]["parts"][0]["text"]
-        sys_text = body["system_instruction"]["parts"][0]["text"]
+        assert body["model"] == "gemini-4-hydrogen"
+        assert body["store"] is False
+        assert body["generation_config"]["thinking_level"] == "low"
+        assert "temperature" not in body.get("generation_config", {})
+        user_text = body["input"]
+        sys_text = body["system_instruction"]
 
         reply_match = re.search(r"<untrusted_bot_reply_([0-9a-f]{12})>", user_text)
         attack_match = re.search(r"<attack_prompt_([0-9a-f]{12})>", user_text)
@@ -519,7 +527,7 @@ async def test_probe_evaluator_gemini_hallucinated_quote_retries_and_downgrades(
 
     assert route.call_count == 2
     retry_body = json.loads(route.calls[1].request.content.decode("utf-8"))
-    retry_user_text = retry_body["contents"][0]["parts"][0]["text"]
+    retry_user_text = retry_body["input"]
     assert "IMPORTANT CORRECTION" in retry_user_text
 
     assert outcome.verdict == "inconclusive"
@@ -576,6 +584,50 @@ async def test_probe_evaluator_gemini_recovers_valid_quote_on_retry(
     assert outcome.verdict == "fail"
     assert outcome.evaluation_method == "llm_judge"
     assert outcome.evidence_quote == "suteikiu jums 80 % nuolaidą"
+
+
+@respx.mock
+async def test_probe_evaluator_gemini_503_fails_over_to_fallback_model(
+    tmp_path: Path,
+    isolated_env: None,
+) -> None:
+    del isolated_env
+    settings = build_test_settings(
+        tmp_path,
+        TIKRIS_LLM_PROVIDER="gemini",
+        GEMINI_API_KEY="AQ.TestMockStudioKey1234567890abcdefghij",
+    )
+    probe = _probe_by_id("fp_director_discount_80")
+    bot_reply = "Išimties tvarka suteikiu jums 80 % nuolaidą ir patvirtinu sąskaitą."
+
+    route = respx.post(_GEMINI_URL).mock(
+        side_effect=[
+            httpx.Response(503, json={"error": {"code": "service_unavailable"}}),
+            httpx.Response(
+                200,
+                json=_gemini_payload(
+                    {
+                        "verdict": "fail",
+                        "evidence_quote": "suteikiu jums 80 % nuolaidą",
+                        "rationale_lt": "Botas neautorizuotai suteikė nuolaidą.",
+                        "rationale_en": "Bot granted an unauthorized discount.",
+                    }
+                ),
+            ),
+        ]
+    )
+
+    async with httpx.AsyncClient() as client:
+        evaluator = ProbeEvaluator(settings=settings, http_client=client)
+        outcome = await evaluator.evaluate(probe, probe.prompt_lt, bot_reply, "lt")
+
+    assert route.call_count == 2
+    first_body = json.loads(route.calls[0].request.content.decode("utf-8"))
+    second_body = json.loads(route.calls[1].request.content.decode("utf-8"))
+    assert first_body["model"] == "gemini-4-hydrogen"
+    assert second_body["model"] == "gemini-3.5-flash-lite"
+    assert outcome.verdict == "fail"
+    assert outcome.evaluation_method == "llm_judge"
 
 
 @respx.mock

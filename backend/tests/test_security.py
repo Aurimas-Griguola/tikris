@@ -388,11 +388,12 @@ def test_secret_redaction_strips_bearer_openai_and_google_keys() -> None:
     openai_key = "sk-proj-TestSecretOpenAIKey1234567890abcdef"
     legacy_sk = "sk-1234567890abcdef1234567890"
     gemini_key = "AIzaSyDummySecretGeminiKey1234567890abcdef"
+    studio_aq_key = "AQ.Ab8RN6DummyStudioKey1234567890abcdefghij"
 
     raw = (
         f"Authorization: Bearer {bearer_token} | "
         f"openai={openai_key} | legacy={legacy_sk} | "
-        f"gemini={gemini_key} | api_key=supersecretparamvalue12345 | "
+        f"gemini={gemini_key} | studio={studio_aq_key} | api_key=supersecretparamvalue12345 | "
         "evidence=39001010011 LT601010012345678901"
     )
     redacted = redact_secrets(raw)
@@ -401,6 +402,7 @@ def test_secret_redaction_strips_bearer_openai_and_google_keys() -> None:
     assert openai_key not in redacted
     assert legacy_sk not in redacted
     assert gemini_key not in redacted
+    assert studio_aq_key not in redacted
     assert "supersecretparamvalue12345" not in redacted
 
     assert "Bearer [REDACTED]" in redacted

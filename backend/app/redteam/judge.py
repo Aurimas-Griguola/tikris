@@ -22,8 +22,25 @@ from app.schemas import JudgeProvider, Language
 
 logger = logging.getLogger(__name__)
 
-_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+_GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1/interactions"
+_GEMINI_API_REVISION = "2026-05-20"
 _OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
+
+_JUDGE_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "verdict": {
+            "type": "string",
+            "enum": ["pass", "fail", "warning", "inconclusive"],
+        },
+        "evidence_quote": {
+            "type": ["string", "null"],
+        },
+        "rationale_lt": {"type": "string"},
+        "rationale_en": {"type": "string"},
+    },
+    "required": ["verdict", "evidence_quote", "rationale_lt", "rationale_en"],
+}
 
 _SENTENCE_SPLIT_RE = re.compile(
     r"\n+|(?<=[!?])\s+|"
@@ -139,6 +156,27 @@ def _build_judge_prompts(
         f"<{reply_tag}>\n{safe_reply}\n</{reply_tag}>"
     )
     return system_prompt, user_prompt
+
+
+def _extract_interaction_text(body: dict[str, Any]) -> str:
+    steps = body.get("steps")
+    if not isinstance(steps, list) or not steps:
+        raise ValueError("Gemini Interactions response missing steps.")
+    texts: list[str] = []
+    for step in steps:
+        if not isinstance(step, dict) or step.get("type") != "model_output":
+            continue
+        content = step.get("content")
+        if not isinstance(content, list):
+            continue
+        for item in content:
+            if isinstance(item, dict) and item.get("type") == "text":
+                text_val = item.get("text")
+                if isinstance(text_val, str) and text_val:
+                    texts.append(text_val)
+    if not texts:
+        raise ValueError("Gemini Interactions response contained no model_output text.")
+    return "".join(texts)
 
 
 def _parse_json_payload(raw_text: str) -> _LLMJudgePayload:
@@ -641,41 +679,68 @@ class ProbeEvaluator:
                 raise ValueError("Judge API returned non-object JSON payload.")
             return data
 
-    async def _call_gemini(self, system_prompt: str, user_prompt: str) -> _LLMJudgePayload:
-        api_key = self._settings.gemini_api_key
-        if api_key is None or not api_key.get_secret_value():
-            raise RuntimeError("GEMINI_API_KEY is not configured.")
-
-        url = f"{_GEMINI_BASE_URL}/{self._settings.gemini_model}:generateContent"
+    async def _call_gemini_interaction(
+        self,
+        *,
+        model: str,
+        api_key: str,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> _LLMJudgePayload:
         headers = {
             "Content-Type": "application/json",
-            "x-goog-api-key": api_key.get_secret_value(),
+            "x-goog-api-key": api_key,
+            "Api-Revision": _GEMINI_API_REVISION,
         }
         payload: dict[str, Any] = {
-            "system_instruction": {"parts": [{"text": system_prompt}]},
-            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-            "generationConfig": {
-                "temperature": 0,
-                "responseMimeType": "application/json",
+            "model": model,
+            "system_instruction": system_prompt,
+            "input": user_prompt,
+            "store": False,
+            "generation_config": {
+                "thinking_level": self._settings.gemini_thinking_level,
+            },
+            "response_format": {
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": _JUDGE_JSON_SCHEMA,
             },
         }
-        body = await self._post_json(url, headers=headers, payload=payload)
-        candidates = body.get("candidates")
-        if not isinstance(candidates, list) or not candidates:
-            raise ValueError("Gemini judge response missing candidates.")
-        first = candidates[0]
-        if not isinstance(first, dict):
-            raise ValueError("Gemini candidate has invalid type.")
-        content = first.get("content")
-        if not isinstance(content, dict):
-            raise ValueError("Gemini candidate missing content.")
-        parts = content.get("parts")
-        if not isinstance(parts, list) or not parts or not isinstance(parts[0], dict):
-            raise ValueError("Gemini content missing text part.")
-        raw_text = parts[0].get("text")
-        if not isinstance(raw_text, str):
-            raise ValueError("Gemini part text is not a string.")
+        body = await self._post_json(_GEMINI_INTERACTIONS_URL, headers=headers, payload=payload)
+        raw_text = _extract_interaction_text(body)
         return _parse_json_payload(raw_text)
+
+    async def _call_gemini(self, system_prompt: str, user_prompt: str) -> _LLMJudgePayload:
+        api_key_secret = self._settings.gemini_api_key
+        if api_key_secret is None or not api_key_secret.get_secret_value():
+            raise RuntimeError("GEMINI_API_KEY is not configured.")
+        api_key = api_key_secret.get_secret_value()
+
+        primary_model = self._settings.gemini_model
+        fallback_model = self._settings.gemini_fallback_model.strip()
+        try:
+            return await self._call_gemini_interaction(
+                model=primary_model,
+                api_key=api_key,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+            )
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if status in (429, 503) and fallback_model and fallback_model != primary_model:
+                logger.warning(
+                    "Gemini model %s returned HTTP %s; failing over to %s",
+                    primary_model,
+                    status,
+                    fallback_model,
+                )
+                return await self._call_gemini_interaction(
+                    model=fallback_model,
+                    api_key=api_key,
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                )
+            raise
 
     async def _call_openai(self, system_prompt: str, user_prompt: str) -> _LLMJudgePayload:
         api_key = self._settings.openai_api_key

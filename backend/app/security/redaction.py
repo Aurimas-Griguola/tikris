@@ -10,7 +10,7 @@ import re
 
 _BEARER_RE = re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}")
 _OPENAI_KEY_RE = re.compile(r"\bsk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_\-]{16,}\b")
-_GOOGLE_KEY_RE = re.compile(r"\bAIza[0-9A-Za-z_\-]{25,}\b")
+_GOOGLE_KEY_RE = re.compile(r"\b(?:AIza[0-9A-Za-z_\-]{25,}|AQ\.[0-9A-Za-z._\-]{20,})\b")
 _GENERIC_SECRET_PARAM_RE = re.compile(
     r"(?i)\b(api[_-]?key|access[_-]?token|authorization)\s*([:=])\s*['\"]?([A-Za-z0-9._~+/=-]{16,})['\"]?"
 )
