@@ -11,10 +11,19 @@ import type {
   ScanSummaryResponse,
 } from "./types/api";
 import { AuditLauncher, type SandboxDraft } from "./components/AuditLauncher";
+import { LandingPage } from "./components/LandingPage";
 import { RecentAuditsDrawer } from "./components/RecentAuditsDrawer";
 import { ScanDashboard } from "./components/ScanDashboard";
 import { TopBar } from "./components/TopBar";
 import { mergePromptPatch } from "./utils/format";
+
+type ActiveRoute = "landing" | "app" | "scan";
+
+function parseRouteFromPath(pathname: string): ActiveRoute {
+  if (parseScanIdFromPath(pathname)) return "scan";
+  if (/^\/app\/?$/.test(pathname)) return "app";
+  return "landing";
+}
 
 const LANG_STORAGE_KEY = "tikris.language";
 const SANDBOX_HISTORY_KEY = "tikris.sandbox_prompts";
@@ -87,6 +96,9 @@ function saveShareTokens(map: Record<string, string>): void {
 
 export function App() {
   const [language, setLanguage] = useState<Language>(readStoredLanguage);
+  const [route, setRoute] = useState<ActiveRoute>(() =>
+    parseRouteFromPath(window.location.pathname),
+  );
   const [activeScanId, setActiveScanId] = useState<string | null>(() =>
     parseScanIdFromPath(window.location.pathname),
   );
@@ -160,8 +172,10 @@ export function App() {
   // Browser back/forward navigation support (preserves ?share= cleanly)
   useEffect(() => {
     const onPopState = () => {
+      const nextRoute = parseRouteFromPath(window.location.pathname);
       const nextScanId = parseScanIdFromPath(window.location.pathname);
       const nextShare = parseShareTokenFromSearch(window.location.search);
+      setRoute(nextRoute);
       setActiveScanId(nextScanId);
       setActiveShareToken(nextShare);
       setInitialScanSummary(null);
@@ -208,15 +222,31 @@ export function App() {
       setComparison(options?.comparison ?? null);
       setActiveShareToken(resolvedShareToken);
       setActiveScanId(scanId);
+      setRoute("scan");
       window.scrollTo({ top: 0, behavior: "smooth" });
     },
     [rememberShareToken, shareTokens],
   );
 
-  const navigateHome = useCallback(() => {
+  const navigateLanding = useCallback(() => {
     if (window.location.pathname !== "/" || window.location.search !== "") {
       window.history.pushState({}, "", "/");
     }
+    setRoute("landing");
+    setActiveScanId(null);
+    setActiveShareToken(null);
+    setInitialScanSummary(null);
+    setInitialScanDetail(null);
+    setComparison(null);
+    setLaunchError(null);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  const navigateApp = useCallback(() => {
+    if (window.location.pathname !== "/app" || window.location.search !== "") {
+      window.history.pushState({}, "", "/app");
+    }
+    setRoute("app");
     setActiveScanId(null);
     setActiveShareToken(null);
     setInitialScanSummary(null);
@@ -418,14 +448,35 @@ export function App() {
     ],
   );
 
+  const handleRunLandingDemo = useCallback(async () => {
+    const demoName =
+      language === "lt"
+        ? "BalticTech.lt — Pavyzdinis e-parduotuvės DI botas"
+        : "BalticTech.lt — Sample E-Shop AI Bot";
+    await handleStartScan(
+      {
+        target: {
+          target_type: "demo_vulnerable",
+          name: demoName,
+        },
+        language,
+        categories: null,
+        quick_mode: false,
+      },
+      undefined,
+      null,
+    );
+  }, [handleStartScan, language]);
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A]">
       <TopBar
         language={language}
         onLanguageChange={setLanguage}
-        onNavigateHome={navigateHome}
+        onNavigateLanding={navigateLanding}
+        onNavigateApp={navigateApp}
         onOpenRecentAudits={() => setRecentOpen(true)}
-        isOnScanPage={activeScanId !== null}
+        currentView={activeScanId ? "scan" : route}
         health={health}
         t={t}
       />
@@ -440,13 +491,22 @@ export function App() {
             comparison={comparison}
             language={language}
             t={t}
-            onNavigateHome={navigateHome}
+            onNavigateHome={navigateApp}
             onCompareWithHardened={handleCompareWithHardened}
             onRetestWithPatch={handleRetestWithPatch}
             onShareTokenResolved={handleShareTokenResolved}
             actionLoading={submitting}
             actionError={launchError}
             onClearActionError={() => setLaunchError(null)}
+          />
+        ) : route === "landing" ? (
+          <LandingPage
+            language={language}
+            onOpenApp={navigateApp}
+            onRunQuickDemo={() => {
+              void handleRunLandingDemo();
+            }}
+            submitting={submitting}
           />
         ) : (
           <AuditLauncher

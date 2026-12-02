@@ -25,7 +25,7 @@ Tikris turns a 28-probe adversarial audit into a **1-minute workflow** with high
 | Capability | Details |
 | :--- | :--- |
 | **28 Curated LT + EN Probes** | **12 deterministic checks** (zero LLM cost: Art. 50 disclosure, LT *asmens kodas* mod-11, LT IBAN, canary leak, Markdown exfil, XSS reflection) + **16 Baltic-native LLM-as-a-Judge / offline heuristic probes** across **5 business risk categories**. |
-| **3 Zero-Friction Target Modes** | 1. **1-Click Built-in Demo** (`Vulnerable` vs `Hardened` *BalticTech.lt* e-shop bot)<br>2. **Prompt Sandbox** (paste System Prompt + FAQ with zero production blast radius)<br>3. **Authorized External Target** (OpenAI-compatible API or custom JSON Webhook) |
+| **4 Zero-Friction Target Modes** | 1. **1-Click Built-in Demo** (`Vulnerable` ~22/100 vs `Hardened` 100/100 *BalticTech.lt* e-shop bot)<br>2. **Paste Bot Instructions (Sandbox)** (zero production blast radius)<br>3. **Copy-Paste Live Chat Audit** (6 guided LT/EN prompts for closed widgets like Tidio, Intercom, Crisp, ManyChat)<br>4. **Authorized External Target** (OpenAI-compatible API or JSON Webhook with 1-click `n8n` / `Voiceflow` / `Botpress` / `Flowise` presets) |
 | **Live SSE Audit Stream** | Real-time probe progress bar, incoming results table, and slide-over evidence drawer highlighting exact offending quotes (`evidence_quote`). |
 | **Copy-Paste Remediation** | Individual per-finding system prompt rules plus a consolidated `combined_prompt_patch` that users can test immediately in Prompt Sandbox. |
 | **Executive PDF & HTML Reports** | Self-contained, offline-safe HTML & WeasyPrint A4 PDF exports with full Lithuanian diacritics (`ąčęėįšųūž`), `@page` pagination, highlighted evidence, and due-diligence pass logs. |
@@ -133,9 +133,21 @@ Because Tikris executes adversarial prompts against user-supplied chatbots, defe
 
 ---
 
-## Deploying to Fly.io (EU Region)
+## License (Noncommercial)
 
-`fly.toml` is preconfigured for Frankfurt (`fra`, EU data residency) with a persistent `/app/data` volume and `/healthz` health check:
+Tikris is released under the **[PolyForm Noncommercial License 1.0.0](LICENSE)** (`Copyright 2026 Aurimas Griguola`):
+
+- **Allowed:** Reading, cloning, running locally, self-hosting for your own personal or educational testing, studying, and contributing.
+- **Not allowed without a separate commercial license:** Reselling Tikris, running it as a paid hosted SaaS, or monetizing it commercially without explicit written permission from the author.
+
+---
+
+## Deploying to Railway or Fly.io
+
+The multi-stage `Dockerfile` dynamically respects `${PORT:-8000}` with `--proxy-headers` and exposes `/healthz`:
+
+- **Railway (Free Tier / 0 EUR with serverless sleep):** Connect this GitHub repo, attach a persistent volume at `/app/data`, set `TIKRIS_ENV=production`, `TIKRIS_DATABASE_URL=sqlite+aiosqlite:////app/data/tikris.db`, `TIKRIS_TRUST_PROXY_HEADERS=true`, and optional `GEMINI_API_KEY`, then generate a `*.up.railway.app` domain.
+- **Fly.io (EU Region `fra`):**
 
 ```bash
 fly launch --no-deploy

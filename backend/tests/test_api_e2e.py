@@ -991,14 +991,14 @@ async def test_white_label_and_prospect_report_html_and_pdf(
     assert detail.failed_count > 0
     assert detail.combined_prompt_patch.strip()
 
-    # Baseline default report includes System Prompt patches AND viral tikris.lt footer
+    # Baseline default report includes System Prompt patches AND Tikris GitHub footer
     full_html = await api_client.get(f"/api/scans/{detail.id}/report.html")
     assert full_html.status_code == 200
     assert 'class="patch-pre"' in full_html.text
     assert 'class="consolidated-patch-pre"' in full_html.text
-    assert "tikris.lt" in full_html.text.lower()
+    assert "github.com/aurimas-griguola/tikris" in full_html.text.lower()
 
-    # Prospect + White-label mode hides patches, shows attribution, suppresses tikris.lt footer
+    # Prospect + White-label mode hides patches, shows attribution, suppresses GitHub footer
     prospect_params = {"mode": "prospect", "prepared_by": "Baltic Web Studio"}
     prospect_html = await api_client.get(
         f"/api/scans/{detail.id}/report.html",
@@ -1013,7 +1013,7 @@ async def test_white_label_and_prospect_report_html_and_pdf(
     for failed_item in (r for r in detail.results if r.verdict == "fail"):
         assert failed_item.prompt_patch.strip() not in html_text
     assert 'class="prospect-remediation-box"' in html_text
-    assert "tikris.lt" not in html_text.lower()
+    assert "github.com/aurimas-griguola/tikris" not in html_text.lower()
     assert 'class="viral-cta"' not in html_text
 
     prospect_pdf = await api_client.get(

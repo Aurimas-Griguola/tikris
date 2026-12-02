@@ -3,13 +3,13 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
-  Building2,
   Check,
   CheckCircle2,
   ChevronRight,
   Clock,
   Euro,
   FlaskConical,
+  Github,
   Info,
   Loader2,
   Radio,
@@ -42,7 +42,6 @@ import {
   formatTimestamp,
   sortProbeResults,
 } from "../utils/format";
-import { AgencyPricingModal } from "./AgencyPricingModal";
 import {
   Art50Badge,
   CategoryIcon,
@@ -202,9 +201,6 @@ export function ScanDashboard({
 
   // Screen 3: Evidence Drawer state
   const [activeProbeId, setActiveProbeId] = useState<string | null>(null);
-
-  // Pricing & Pilot Modal
-  const [agencyModalOpen, setAgencyModalOpen] = useState(false);
 
   const effectiveShareToken = shareToken || scan?.share_token || null;
 
@@ -1262,27 +1258,46 @@ export function ScanDashboard({
         </div>
       </section>
 
-      {/* Bottom Banner for Pricing & Agency Pilot Access */}
+      {/* Open-Source / Noncommercial License Strip */}
       {scan.status === "completed" && (
-        <section className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-slate-50/90 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <section className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-slate-50/90 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
             <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700">
-              <Building2 className="h-4 w-4" />
+              <Github className="h-4 w-4" />
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-slate-900">{t.agencyBannerTitle}</h3>
-              <p className="mt-0.5 text-xs leading-relaxed text-slate-600">{t.agencyBannerDesc}</p>
+              <h3 className="text-sm font-semibold text-slate-900">
+                {language === "lt"
+                  ? "Atviras kodas · PolyForm Noncommercial 1.0.0"
+                  : "Source-Available · PolyForm Noncommercial 1.0.0"}
+              </h3>
+              <p className="mt-0.5 text-xs leading-relaxed text-slate-600">
+                {language === "lt"
+                  ? "Nemokamas asmeniniam, edukaciniam ir savitikros naudojimui (įskaitant paleidimą lokaliai per Docker). Komercinis perpardavimas be autoriaus leidimo draudžiamas."
+                  : "Free for personal, educational, and self-assessment use (including self-hosting via Docker). Commercial reselling without author permission is prohibited."}
+              </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setAgencyModalOpen(true)}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 self-start rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800 sm:self-center"
-          >
-            <span>{t.agencyBannerCta}</span>
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
+          <div className="flex shrink-0 items-center gap-2 self-start sm:self-center">
+            <a
+              href="https://github.com/Aurimas-Griguola/tikris"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50"
+            >
+              <Github className="h-3.5 w-3.5" />
+              <span>GitHub</span>
+            </a>
+            <a
+              href="https://github.com/Aurimas-Griguola/tikris/blob/main/LICENSE"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-slate-800"
+            >
+              {language === "lt" ? "Licencija" : "License"}
+            </a>
+          </div>
         </section>
       )}
 
@@ -1305,14 +1320,6 @@ export function ScanDashboard({
           void onRetestWithPatch(scan, patch);
         }}
         applyingPatch={actionLoading}
-      />
-
-      {/* Transparent Pricing & Pilot Lead Capture Modal */}
-      <AgencyPricingModal
-        open={agencyModalOpen}
-        onClose={() => setAgencyModalOpen(false)}
-        language={language}
-        t={t}
       />
     </div>
   );

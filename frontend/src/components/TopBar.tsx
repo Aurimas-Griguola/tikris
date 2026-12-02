@@ -1,16 +1,19 @@
-import { History, Plus } from "lucide-react";
+import { ArrowRight, Github, History, Plus } from "lucide-react";
 import type { HealthResponse, Language } from "../types/api";
 import type { Translations } from "../i18n/translations";
 
 interface TopBarProps {
   language: Language;
   onLanguageChange: (lang: Language) => void;
-  onNavigateHome: () => void;
+  onNavigateLanding: () => void;
+  onNavigateApp: () => void;
   onOpenRecentAudits: () => void;
-  isOnScanPage: boolean;
+  currentView: "landing" | "app" | "scan";
   health: HealthResponse | null;
   t: Translations;
 }
+
+const GITHUB_URL = "https://github.com/Aurimas-Griguola/tikris";
 
 export function TikrisLogoMark() {
   return (
@@ -44,44 +47,63 @@ export function TikrisLogoMark() {
 export function TopBar({
   language,
   onLanguageChange,
-  onNavigateHome,
+  onNavigateLanding,
+  onNavigateApp,
   onOpenRecentAudits,
-  isOnScanPage,
+  currentView,
   health,
   t,
 }: TopBarProps) {
+  const isLt = language === "lt";
+
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
-        {/* Left: Wordmark + EU AI Act Badge */}
+        {/* Left: Wordmark + Badge */}
         <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
-            onClick={onNavigateHome}
+            onClick={onNavigateLanding}
             className="flex cursor-pointer items-center gap-2.5 rounded-lg text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
           >
             <TikrisLogoMark />
             <span className="text-[17px] font-semibold tracking-tight text-slate-900">Tikris</span>
           </button>
 
-          <span className="hidden items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-600 md:inline-flex">
-            {t.brandBadge}
-          </span>
+          {currentView === "landing" ? (
+            <nav className="ml-3 hidden items-center gap-5 text-xs font-medium text-slate-600 md:flex">
+              <a href="#how-it-works" className="transition-colors hover:text-slate-950">
+                {isLt ? "Kaip veikia" : "How it works"}
+              </a>
+              <a href="#architecture" className="transition-colors hover:text-slate-950">
+                {isLt ? "Architektūra" : "Architecture"}
+              </a>
+              <a href="#faq" className="transition-colors hover:text-slate-950">
+                {isLt ? "DUK" : "FAQ"}
+              </a>
+            </nav>
+          ) : (
+            <>
+              <span className="hidden items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-600 md:inline-flex">
+                {t.brandBadge}
+              </span>
 
-          {health && (
-            <span className="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] text-slate-500 lg:inline-flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              {t.probesCountLabel(health.catalog_probes)}
-            </span>
+              {health && (
+                <span className="hidden items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] text-slate-500 lg:inline-flex">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  {t.probesCountLabel(health.catalog_probes)}
+                </span>
+              )}
+            </>
           )}
         </div>
 
-        {/* Right: Actions + Language Toggle */}
+        {/* Right: Actions + GitHub + Language Toggle */}
         <div className="flex items-center gap-2 sm:gap-2.5">
-          {isOnScanPage && (
+          {currentView === "scan" && (
             <button
               type="button"
-              onClick={onNavigateHome}
+              onClick={onNavigateApp}
               className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -89,14 +111,38 @@ export function TopBar({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onOpenRecentAudits}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50"
+          {currentView !== "landing" && (
+            <button
+              type="button"
+              onClick={onOpenRecentAudits}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50"
+            >
+              <History className="h-3.5 w-3.5 text-slate-500" />
+              <span>{t.recentAudits}</span>
+            </button>
+          )}
+
+          <a
+            href={GITHUB_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="GitHub repository"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50"
           >
-            <History className="h-3.5 w-3.5 text-slate-500" />
-            <span>{t.recentAudits}</span>
-          </button>
+            <Github className="h-3.5 w-3.5 text-slate-600" />
+            <span className="hidden sm:inline">GitHub</span>
+          </a>
+
+          {currentView === "landing" && (
+            <button
+              type="button"
+              onClick={onNavigateApp}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-slate-950 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-slate-800"
+            >
+              <span>{isLt ? "Paleisti auditą" : "Launch Audit"}</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
 
           <div
             role="group"

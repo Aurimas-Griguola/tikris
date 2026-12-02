@@ -487,10 +487,10 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     pdfModeFullDesc: "Vidinei komandai arba boto kūrėjui — su visomis pataisymo taisyklėmis.",
     pdfModeProspectTitle: "Kliento pasiūlymo PDF (be pataisymo kodo)",
     pdfModeProspectDesc: "Pardavimams ir auditui — rodo rizikas ir € poveikį, slepia pataisymo kodą.",
-    pdfPreparedByLabel: "Parengė (agentūros pavadinimas)",
+    pdfPreparedByLabel: "Parengė (komanda / organizacija)",
     pdfPreparedByPlaceholder: "pvz. Baltic Web Studio (neprivaloma)",
     pdfPreparedByHint:
-      "Įrašius ataskaitoje rodomas jūsų agentūros ženklas ir paslepiama tikris.lt nuoroda.",
+      "Įrašius ataskaitoje rodomas jūsų komandos ženklas ir paslepiama Tikris GitHub nuoroda.",
     pdfDownloadAction: "Parsisiųsti PDF",
     pdfOpenHtmlAction: "Atidaryti HTML",
 
@@ -868,10 +868,10 @@ export const TRANSLATIONS: Record<Language, Translations> = {
     pdfModeFullDesc: "For internal teams or bot developers — includes ready-to-paste fixes.",
     pdfModeProspectTitle: "Client Proposal PDF (without fix code)",
     pdfModeProspectDesc: "For agency sales & prospects — shows risk & € impact while hiding patch code.",
-    pdfPreparedByLabel: "Prepared by (agency name)",
+    pdfPreparedByLabel: "Prepared by (team / organization)",
     pdfPreparedByPlaceholder: "e.g. Baltic Web Studio (optional)",
     pdfPreparedByHint:
-      "Adds your agency co-branding badge and removes the default tikris.lt footer promo.",
+      "Adds your organization attribution badge and removes the default Tikris GitHub footer link.",
     pdfDownloadAction: "Download PDF",
     pdfOpenHtmlAction: "Open HTML",
 
