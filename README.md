@@ -1,5 +1,7 @@
 # Tikris
 
+[![CI](https://github.com/Aurimas-Griguola/tikris/actions/workflows/ci.yml/badge.svg)](https://github.com/Aurimas-Griguola/tikris/actions/workflows/ci.yml)
+
 **0-setup AI chatbot security, reliability, and EU AI Act Article 50 audit platform — purpose-built for Lithuanian and smaller EU languages.**
 
 **Live Demo:** **[https://tikris-production.up.railway.app](https://tikris-production.up.railway.app)** · **License:** [PolyForm Noncommercial 1.0.0](LICENSE) · **Stack:** Python 3.14, FastAPI, React 19, Gemini 4 Interactions API, WeasyPrint A4 PDF
